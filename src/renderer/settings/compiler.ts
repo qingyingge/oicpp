@@ -1,10 +1,38 @@
+interface CompilerSettingsValues {
+    compilerPath: string;
+    pythonInterpreterPath: string;
+    compilerArgs: string;
+    runMode: string;
+    testlibPath: string;
+}
+
+// 渲染层全局声明将 Element/HTMLElement/EventTarget 上的 querySelector 等成员声明为可选，
+// 导致 strict 模式下无法直接调用。此处定义受控的查询接口，仅在 DOM 操作点处断言使用。
+interface Queryable {
+    querySelector(selector: string): Element | null;
+}
+
+// 渲染层全局声明将 Element/HTMLElement 上的 className/classList 等声明为可选，
+// 此处定义受控的可变 DOM 项接口，供需要修改 class 的操作点断言使用。
+interface DomItem {
+    className: string;
+    classList: DOMTokenList;
+    innerHTML: string;
+    querySelector(selector: string): Element | null;
+    closest(selector: string): Element | null;
+}
+
 class CompilerSettings {
+    settings: CompilerSettingsValues;
+    isMacPlatform: boolean;
+    isIntegratedOnlyPlatform: boolean;
     constructor() {
         this.settings = {
             compilerPath: '',
             pythonInterpreterPath: '',
             compilerArgs: '-std=c++14 -O2 -static',
-            runMode: 'popup'
+            runMode: 'popup',
+            testlibPath: ''
         }
         this.isMacPlatform = false;
         this.isIntegratedOnlyPlatform = false;
@@ -24,6 +52,9 @@ class CompilerSettings {
                 sections.forEach(section => section.classList.remove('active'));
                 
                 const targetId = item.getAttribute('data-target');
+                if (!targetId) {
+                    return;
+                }
                 const targetSection = document.getElementById(targetId);
                 if (targetSection) {
                     targetSection.classList.add('active');
@@ -73,7 +104,7 @@ class CompilerSettings {
         }
     }
 
-    applyTheme(theme) {
+    applyTheme(theme: string) {
         logInfo('应用主题到编译器设置页面:', theme);
         document.body.setAttribute('data-theme', theme);
         document.documentElement.setAttribute('data-theme', theme);
@@ -112,7 +143,7 @@ class CompilerSettings {
             });
         }
         
-        const installBtn = document.getElementById('install-compiler');
+        const installBtn = document.getElementById('install-compiler') as HTMLButtonElement;
         if (installBtn) {
             this.getCurrentPlatform().then(p => {
                 if (p !== 'windows') {
@@ -203,8 +234,9 @@ class CompilerSettings {
         const compilerOptions = document.getElementById('compiler-options');
         if (compilerOptions) {
             compilerOptions.addEventListener('input', (e) => {
-                logInfo('[编译器设置] 编译器选项发生变化:', e.target.value);
-                this.settings.compilerArgs = e.target.value;
+                const target = e.currentTarget as HTMLInputElement;
+                logInfo('[编译器设置] 编译器选项发生变化:', target.value);
+                this.settings.compilerArgs = target.value;
             });
             logInfo('[编译器设置] 编译器选项变化监听已绑定');
         } else {
@@ -214,8 +246,9 @@ class CompilerSettings {
         const compilerPath = document.getElementById('compiler-path');
         if (compilerPath) {
             compilerPath.addEventListener('input', (e) => {
-                logInfo('[编译器设置] 编译器路径发生变化:', e.target.value);
-                this.settings.compilerPath = e.target.value;
+                const target = e.currentTarget as HTMLInputElement;
+                logInfo('[编译器设置] 编译器路径发生变化:', target.value);
+                this.settings.compilerPath = target.value;
             });
             logInfo('[编译器设置] 编译器路径变化监听已绑定');
         } else {
@@ -225,7 +258,8 @@ class CompilerSettings {
         const pythonInterpreterPath = document.getElementById('python-interpreter-path');
         if (pythonInterpreterPath) {
             pythonInterpreterPath.addEventListener('input', (e) => {
-                this.settings.pythonInterpreterPath = e.target.value;
+                const target = e.currentTarget as HTMLInputElement;
+                this.settings.pythonInterpreterPath = target.value;
             });
         }
 
@@ -240,12 +274,13 @@ class CompilerSettings {
         const runModeSelect = document.getElementById('run-mode');
         if (runModeSelect) {
             runModeSelect.addEventListener('change', (e) => {
+                const target = e.currentTarget as HTMLSelectElement;
                 if (this.isIntegratedOnlyPlatform) {
-                    e.target.value = 'integrated-terminal';
+                    target.value = 'integrated-terminal';
                     this.settings.runMode = 'integrated-terminal';
                     return;
                 }
-                this.settings.runMode = e.target.value === 'integrated-terminal'
+                this.settings.runMode = target.value === 'integrated-terminal'
                     ? 'integrated-terminal'
                     : 'popup';
             });
@@ -270,9 +305,10 @@ class CompilerSettings {
             const allSettings = await window.electronAPI.getAllSettings();
             if (allSettings) {
                 const loadedCompilerArgs = allSettings.compilerArgs || (isMacPlatform ? '-std=c++14 -O2' : '-std=c++14 -O2 -static');
+                const loadedPythonInterpreterPath = allSettings.pythonInterpreterPath;
                 this.settings = {
                     compilerPath: allSettings.compilerPath || '',
-                    pythonInterpreterPath: allSettings.pythonInterpreterPath || '',
+                    pythonInterpreterPath: typeof loadedPythonInterpreterPath === 'string' ? loadedPythonInterpreterPath : '',
                     compilerArgs: isMacPlatform
                         ? loadedCompilerArgs.replace(/\s-static\b/g, ' ').replace(/\s+/g, ' ').trim()
                         : loadedCompilerArgs,
@@ -290,15 +326,15 @@ class CompilerSettings {
         const compilerPathInput = document.getElementById('compiler-path');
         const pythonInterpreterPathInput = document.getElementById('python-interpreter-path');
         const compilerOptionsInput = document.getElementById('compiler-options');
-        const runModeSelect = document.getElementById('run-mode');
+        const runModeSelect = document.getElementById('run-mode') as HTMLSelectElement | null;
         const testlibPathInput = document.getElementById('testlib-path');
         
         if (compilerPathInput) compilerPathInput.value = this.settings.compilerPath || '';
         if (pythonInterpreterPathInput) pythonInterpreterPathInput.value = this.settings.pythonInterpreterPath || '';
         if (compilerOptionsInput) compilerOptionsInput.value = this.settings.compilerArgs || '-std=c++14 -O2 -static';
         if (runModeSelect) {
-            const popupOption = runModeSelect.querySelector('option[value="popup"]');
-            const runModeHint = runModeSelect.parentElement ? runModeSelect.parentElement.querySelector('.hint') : null;
+            const popupOption = (runModeSelect as Queryable).querySelector('option[value="popup"]');
+            const runModeHint = runModeSelect.parentElement ? (runModeSelect.parentElement as Queryable).querySelector('.hint') : null;
             if (this.isIntegratedOnlyPlatform) {
                 if (popupOption) popupOption.disabled = true;
                 runModeSelect.value = 'integrated-terminal';
@@ -336,7 +372,7 @@ class CompilerSettings {
                 properties: ['openFile']
             });
 
-            if (!result.canceled && result.filePaths.length > 0) {
+            if (result && !result.canceled && result.filePaths && result.filePaths.length > 0) {
                 const selectedPath = result.filePaths[0];
                 this.settings.pythonInterpreterPath = selectedPath;
                 const input = document.getElementById('python-interpreter-path');
@@ -347,15 +383,16 @@ class CompilerSettings {
             }
         } catch (error) {
             logError('浏览 Python 解释器失败:', error);
-            this.showMessage((window.i18n ? window.i18n.t('compiler.browseFailed', {error: error.message}) : '浏览 Python 解释器失败：' + error.message), 'error');
+            const errMsg = (error as Error).message;
+            this.showMessage((window.i18n ? window.i18n.t('compiler.browseFailed', {error: errMsg}) : '浏览 Python 解释器失败：' + errMsg), 'error');
         }
     }
 
-    async browseCompiler() {
+    async browseCompiler(): Promise<void> {
         try {
             const platform = await this.getCurrentPlatform();
             let title = '选择 C++ 编译器';
-            let filters = [];
+            let filters = [] as unknown[];
             let defaultPath = '';
 
             if (platform === 'windows') {
@@ -382,9 +419,9 @@ class CompilerSettings {
                 logInfo('[编译器设置] 非 Windows 平台选择结果:', result);
             }
             
-            if (!result.canceled && result.filePaths.length > 0) {
-        const selectedPath = result.filePaths[0];
-        const fileName = selectedPath.split(/[\\\/]/).pop().toLowerCase();
+            if (result && !result.canceled && result.filePaths && result.filePaths.length > 0) {
+        const selectedPath = result.filePaths[0] || '';
+        const fileName = (selectedPath.split(/[\\\/]/).pop() || '').toLowerCase();
         const isWin = platform === 'windows';
         const looksLikeCompiler = fileName.includes('g++') || fileName.includes('gcc') || fileName.includes('clang++') || (!isWin && fileName.includes('clang'));
 
@@ -402,16 +439,20 @@ class CompilerSettings {
                 }
                 
                 this.settings.compilerPath = selectedPath;
-                document.getElementById('compiler-path').value = this.settings.compilerPath;
+                const pathInput = document.getElementById('compiler-path');
+                if (pathInput) {
+                    pathInput.value = this.settings.compilerPath;
+                }
                 
                 this.showMessage(`已选择编译器: ${fileName}`, 'success');
                 
-            } else if (platform !== 'windows' && !result.canceled) {
+            } else if (platform !== 'windows' && result && !result.canceled) {
                 this.showMessage((window.i18n ? window.i18n.t('compiler.noFileSelected') : '未选择文件，请确认有权限访问 /usr/bin 或自定义安装路径'), 'error');
             }
         } catch (error) {
             logError('浏览编译器失败:', error);
-            this.showMessage((window.i18n ? window.i18n.t('compiler.browseFailed', {error: error.message}) : '浏览编译器失败：' + error.message), 'error');
+            const errMsg = (error as Error).message;
+            this.showMessage((window.i18n ? window.i18n.t('compiler.browseFailed', {error: errMsg}) : '浏览编译器失败：' + errMsg), 'error');
         }
     }
 
@@ -446,7 +487,7 @@ class CompilerSettings {
                 throw new Error(`Network error: ${response.status} ${response.statusText}`);
             }
             
-            const compilers = await response.json();
+            const compilers = await response.json() as Array<{ platform?: string; name?: string; version?: string; download_url?: string; description?: string }>;
             
             logInfo('[编译器设置] 服务器返回的编译器数据:', compilers);
             if (compilers && compilers.length > 0) {
@@ -475,7 +516,7 @@ class CompilerSettings {
             
             for (const compiler of platformCompilers) {
                 const isDownloaded = downloadedVersions.includes(compiler.version);
-                const isSelected = await this.isCompilerSelected(compiler.version);
+                const isSelected = await this.isCompilerSelected(compiler.version as string);
                 
                 const compilerDiv = document.createElement('div');
                 compilerDiv.className = `compiler-item ${isDownloaded ? 'downloaded' : ''} ${isSelected ? 'selected' : ''}`;
@@ -514,11 +555,11 @@ class CompilerSettings {
             compilerList.innerHTML = `
                 <div class="error-message">
                     <p>${window.i18n ? window.i18n.t('compiler.networkError') : 'Network error: could not fetch compiler list'}</p>
-                    <p class="error-detail">${this.escapeHtml(error?.message || String(error))}</p>
+                    <p class="error-detail">${this.escapeHtml((error as { message?: string } | null | undefined)?.message || String(error))}</p>
                     <button class="retry-btn" data-i18n="compiler.retry">Retry</button>
                 </div>
             `;
-            const retryBtn = compilerList.querySelector('.retry-btn');
+            const retryBtn = (compilerList as Queryable).querySelector('.retry-btn');
             if (retryBtn) {
                 retryBtn.addEventListener('click', (e) => {
                     e.preventDefault();
@@ -530,9 +571,9 @@ class CompilerSettings {
 
     async saveSettings() {
         try {
-            const compilerPath = document.getElementById('compiler-path').value;
-            const pythonInterpreterPath = document.getElementById('python-interpreter-path').value;
-            let compilerArgs = document.getElementById('compiler-options').value;
+            const compilerPath = document.getElementById('compiler-path')?.value || '';
+            const pythonInterpreterPath = document.getElementById('python-interpreter-path')?.value || '';
+            let compilerArgs = document.getElementById('compiler-options')?.value || '';
             const runModeSelect = document.getElementById('run-mode');
             const runMode = this.isIntegratedOnlyPlatform
                 ? 'integrated-terminal'
@@ -556,10 +597,10 @@ class CompilerSettings {
             if (window.electronAPI && window.electronAPI.updateSettings) {
                 const result = await window.electronAPI.updateSettings(newSettings);
                 logInfo('保存设置结果:', result);
-                if (result.success) {
+                if (result && result.success) {
                     this.showMessage((window.i18n ? window.i18n.t('compiler.saveSuccess') : '编译器设置保存成功！'), 'success');
                 } else {
-                    this.showMessage((window.i18n ? window.i18n.t('compiler.saveFail', {error: result.error || '未知错误'}) : '保存设置失败：' + (result.error || '未知错误')), 'error');
+                    this.showMessage((window.i18n ? window.i18n.t('compiler.saveFail', {error: result?.error || '未知错误'}) : '保存设置失败：' + (result?.error || '未知错误')), 'error');
                 }
             } else {
                 this.showMessage((window.i18n ? window.i18n.t('compiler.apiUnavailable') : '设置 API 不可用'), 'error');
@@ -567,27 +608,29 @@ class CompilerSettings {
             
         } catch (error) {
             logError('保存编译器设置失败:', error);
-            this.showMessage('保存设置失败：' + error.message, 'error');
+            const errMsg = (error as Error).message;
+            this.showMessage('保存设置失败：' + errMsg, 'error');
         }
     }
 
     async resetSettings() {
         try {
             if (window.electronAPI && window.electronAPI.resetSettings) {
-                const result = await window.electronAPI.resetSettings();
-                if (result.success) {
+                const result = (await window.electronAPI.resetSettings()) as { success?: boolean; error?: string } | undefined;
+                if (result && result.success) {
                     await this.loadSettings();
                     this.updateUI();
                     this.showMessage((window.i18n ? window.i18n.t('compiler.resetSuccess') : '编译器设置已重置为默认值'), 'success');
                 } else {
-                    this.showMessage('重置设置失败：' + (result.error || '未知错误'), 'error');
+                    this.showMessage('重置设置失败：' + (result?.error || '未知错误'), 'error');
                 }
             } else {
                 this.showMessage('设置 API 不可用', 'error');
             }
         } catch (error) {
             logError('重置设置失败:', error);
-            this.showMessage('重置设置失败：' + error.message, 'error');
+            const errMsg = (error as Error).message;
+            this.showMessage('重置设置失败：' + errMsg, 'error');
         }
     }
 
@@ -628,7 +671,7 @@ class CompilerSettings {
         return [];
     }
 
-    async isCompilerSelected(version) {
+    async isCompilerSelected(version: string) {
         try {
             if (window.electronAPI && window.electronAPI.getAllSettings) {
                 const settings = await window.electronAPI.getAllSettings();
@@ -638,7 +681,7 @@ class CompilerSettings {
                     return false;
                 }
                 
-                const normalizePathPath = (path) => {
+                const normalizePathPath = (path: string) => {
                     return path.replace(/\\/g, '/').replace(/\/+/g, '/');
                 };
                 
@@ -660,23 +703,23 @@ class CompilerSettings {
         return false;
     }
 
-    escapeHtml(text) {
+    escapeHtml(text: unknown): string {
         const div = document.createElement('div');
         div.textContent = String(text ?? '');
-        return div.innerHTML;
+        return div.innerHTML || '';
     }
 
-    escapeAttribute(text) {
+    escapeAttribute(text: unknown): string {
         return this.escapeHtml(text)
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
     }
 
-    addCompilerItemListeners(compilerDiv, compiler) {
+    addCompilerItemListeners(compilerDiv: HTMLElement, compiler: { name?: string; version?: string }) {
         const downloadBtn = compilerDiv.querySelector('.download-btn');
         if (downloadBtn) {
             logInfo('绑定下载按钮事件，编译器:', compiler.name, compiler.version);
-            downloadBtn.addEventListener('click', (e) => {
+            downloadBtn.addEventListener('click', (e: Event) => {
                 logInfo('下载按钮被点击，编译器:', compiler);
                 e.preventDefault();
                 this.downloadCompiler(compiler);
@@ -686,16 +729,16 @@ class CompilerSettings {
         const selectBtn = compilerDiv.querySelector('.select-btn');
         if (selectBtn) {
             logInfo('绑定选择按钮事件，版本:', compiler.version);
-            selectBtn.addEventListener('click', (e) => {
+            selectBtn.addEventListener('click', (e: Event) => {
                 logInfo('选择按钮被点击，版本:', compiler.version);
                 e.preventDefault();
-                this.selectCompiler(compiler.version);
+                this.selectCompiler(compiler.version as string);
             });
         }
 
         const retryBtn = compilerDiv.querySelector('.retry-btn');
         if (retryBtn) {
-            retryBtn.addEventListener('click', (e) => {
+            retryBtn.addEventListener('click', (e: Event) => {
                 logInfo('重试按钮被点击');
                 e.preventDefault();
                 this.loadAvailableCompilers();
@@ -703,10 +746,10 @@ class CompilerSettings {
         }
     }
 
-    async downloadCompiler(compiler) {
+    async downloadCompiler(compiler: { name?: string; version?: string; download_url?: string }) {
         logInfo('[编译器设置] 开始下载编译器流程:', compiler);
 
-        const downloadBtn = document.querySelector(`button.download-btn[data-version="${compiler.version}"]`);
+        const downloadBtn = (document as Queryable).querySelector(`button.download-btn[data-version="${compiler.version}"]`);
         if (!downloadBtn) {
             logError('[编译器设置] 未找到下载按钮，compiler.version:', compiler.version);
             return;
@@ -735,7 +778,7 @@ class CompilerSettings {
 
                 logInfo('[编译器设置] downloadCompiler返回结果:', result);
 
-                if (result.success) {
+                if (result && result.success) {
                     logInfo('[编译器设置] 下载成功，准备更新UI状态');
                     this.showMessage(`${compiler.name} ${compiler.version} 下载并安装成功！`, 'success');
                     
@@ -750,13 +793,13 @@ class CompilerSettings {
                         await this.setCompilerPath(result.compilerPath);
                         
                         logInfo('[编译器设置] 自动选择刚下载的编译器');
-                        await this.selectCompiler(compiler.version);
+                        await this.selectCompiler(compiler.version as string);
                     } else {
-                        this.refreshCompilerItemState(compiler.version, 'downloaded');
+                        this.refreshCompilerItemState(compiler.version as string, 'downloaded');
                     }
                 } else {
                     logError('[编译器设置] 下载失败，result.success为false:', result);
-                    throw new Error(result.error || '下载失败');
+                    throw new Error(result?.error || '下载失败');
                 }
             } else {
                 logError('[编译器设置] 下载 API 不可用');
@@ -765,7 +808,8 @@ class CompilerSettings {
 
         } catch (error) {
             logError('[编译器设置] 下载编译器失败:', error);
-            this.showMessage(`下载失败: ${error.message}`, 'error');
+            const errMsg = (error as Error).message;
+            this.showMessage(`下载失败: ${errMsg}`, 'error');
             
             if (downloadBtn) {
                 downloadBtn.disabled = false;
@@ -775,13 +819,15 @@ class CompilerSettings {
         }
     }
 
-    async selectCompiler(version) {
+    async selectCompiler(version: string) {
         try {
             if (window.electronAPI && window.electronAPI.selectCompiler) {
                 const result = await window.electronAPI.selectCompiler(version);
                 
-                if (result.success) {
-                    await this.setCompilerPath(result.compilerPath);
+                if (result && result.success) {
+                    if (result.compilerPath) {
+                        await this.setCompilerPath(result.compilerPath);
+                    }
                     
                     logInfo(`开始重置所有编译器状态，当前选择版本: ${version}`);
                     
@@ -789,25 +835,26 @@ class CompilerSettings {
                     logInfo(`找到 ${allCompilerItems.length} 个编译器项`);
                     
                     allCompilerItems.forEach(item => {
-                        let itemVersion = null;
+                        const domItem = item as DomItem;
+                        let itemVersion: string | null = null;
                         
-                        const versionEl = item.querySelector('[data-version]');
+                        const versionEl = (item as Queryable).querySelector('[data-version]');
                         if (versionEl) {
                             itemVersion = versionEl.getAttribute('data-version');
                         }
                         
                         if (!itemVersion) {
-                            const buttonEl = item.querySelector('button[data-version]');
+                            const buttonEl = (item as Queryable).querySelector('button[data-version]');
                             if (buttonEl) {
                                 itemVersion = buttonEl.getAttribute('data-version');
                             }
                         }
                         
                         if (!itemVersion) {
-                            const infoDiv = item.querySelector('.compiler-info');
+                            const infoDiv = (item as Queryable).querySelector('.compiler-info');
                             if (infoDiv) {
                                 const versionText = infoDiv.textContent;
-                                const versionMatch = versionText.match(/版本:\s*([^\s]+)/);
+                                const versionMatch = (versionText as string).match(/版本:\s*([^\s]+)/);
                                 if (versionMatch) {
                                     itemVersion = versionMatch[1];
                                 }
@@ -818,7 +865,7 @@ class CompilerSettings {
                         
                         if (itemVersion) {
                             if (itemVersion !== version) {
-                                if (item.classList.contains('selected') || item.querySelector('.selected-status')) {
+                                if (domItem.classList.contains('selected') || (domItem as Queryable).querySelector('.selected-status')) {
                                     logInfo(`重置编译器 ${itemVersion} 为已下载状态`);
                                     this.refreshCompilerItemState(itemVersion, 'downloaded');
                                 }
@@ -832,18 +879,19 @@ class CompilerSettings {
                     this.showMessage(`已选择编译器版本 ${version}`, 'success');
                     
                 } else {
-                    throw new Error(result.error || '选择编译器失败');
+                    throw new Error(result?.error || '选择编译器失败');
                 }
             } else {
                 throw new Error('选择编译器 API 不可用');
             }
         } catch (error) {
             logError('选择编译器失败:', error);
-            this.showMessage(`选择编译器失败: ${error.message}`, 'error');
+            const errMsg = (error as Error).message;
+            this.showMessage(`选择编译器失败: ${errMsg}`, 'error');
         }
     }
 
-    async setCompilerPath(path) {
+    async setCompilerPath(path: string) {
         this.settings.compilerPath = path;
         const compilerPathInput = document.getElementById('compiler-path');
         if (compilerPathInput) {
@@ -860,10 +908,10 @@ class CompilerSettings {
             
             if (window.electronAPI && window.electronAPI.updateSettings) {
                 const result = await window.electronAPI.updateSettings(newSettings);
-                if (result.success) {
+                if (result && result.success) {
                     logInfo('编译器路径设置已自动保存');
                 } else {
-                    logError('自动保存编译器路径失败:', result.error);
+                    logError('自动保存编译器路径失败:', result?.error);
                 }
             }
         } catch (error) {
@@ -871,7 +919,7 @@ class CompilerSettings {
         }
     }
 
-    showMessage(message, type = 'info') {
+    showMessage(message: string, type = 'info') {
         const messageDiv = document.createElement('div');
         messageDiv.className = `message-toast ${type}`;
         messageDiv.textContent = message;
@@ -901,8 +949,8 @@ class CompilerSettings {
         
         try {
             if (type === 'error') {
-                const errObj = message instanceof Error ? message : new Error(String(message));
-                logError('[CompilerSettingsToastError]', { message: String(message), stack: errObj.stack });
+                const errObj = (message as unknown) instanceof Error ? message : new Error(String(message));
+                logError('[CompilerSettingsToastError]', { message: String(message), stack: (errObj as Error).stack });
             }
         } catch (_) {}
         document.body.appendChild(messageDiv);
@@ -921,7 +969,7 @@ class CompilerSettings {
         }, 3000);
     }
 
-    showConfirmDialog(title, message, confirmText = '确定', cancelText = '取消') {
+    showConfirmDialog(title: string, message: string, confirmText = '确定', cancelText = '取消') {
         return new Promise((resolve) => {
             const overlay = document.createElement('div');
             overlay.className = 'dialog-overlay';
@@ -979,19 +1027,19 @@ class CompilerSettings {
             overlay.appendChild(dialog);
             document.body.appendChild(overlay);
             
-            const confirmBtn = dialog.querySelector('.confirm-btn');
-            const cancelBtn = dialog.querySelector('.cancel-btn');
+            const confirmBtn = (dialog as Queryable).querySelector('.confirm-btn');
+            const cancelBtn = (dialog as Queryable).querySelector('.cancel-btn');
             
             const cleanup = () => {
                 document.body.removeChild(overlay);
             };
             
-            confirmBtn.addEventListener('click', () => {
+            confirmBtn?.addEventListener('click', () => {
                 cleanup();
                 resolve(true);
             });
             
-            cancelBtn.addEventListener('click', () => {
+            cancelBtn?.addEventListener('click', () => {
                 cleanup();
                 resolve(false);
             });
@@ -1005,29 +1053,29 @@ class CompilerSettings {
         });
     }
 
-    refreshCompilerItemState(version, newState) {
+    refreshCompilerItemState(version: string, newState: string) {
         logInfo(`刷新编译器项状态: ${version} -> ${newState}`);
         
-        let compilerItem = null;
+        let compilerItem: Element | null = null;
         
-        const versionEl = document.querySelector(`[data-version="${version}"]`);
+        const versionEl = (document as Queryable).querySelector(`[data-version="${version}"]`);
         if (versionEl) {
-            compilerItem = versionEl.closest('.compiler-item');
+            compilerItem = (versionEl as DomItem).closest('.compiler-item');
         }
         
         if (!compilerItem) {
-            const buttonEl = document.querySelector(`button[data-version="${version}"]`);
+            const buttonEl = (document as Queryable).querySelector(`button[data-version="${version}"]`);
             if (buttonEl) {
-                compilerItem = buttonEl.closest('.compiler-item');
+                compilerItem = (buttonEl as DomItem).closest('.compiler-item');
             }
         }
         
         if (!compilerItem) {
             const allItems = document.querySelectorAll('.compiler-item');
             for (const item of allItems) {
-                const infoDiv = item.querySelector('.compiler-info');
-                if (infoDiv && infoDiv.textContent.includes(version)) {
-                    compilerItem = item;
+                const infoDiv = (item as Queryable).querySelector('.compiler-info');
+                if (infoDiv && (infoDiv.textContent as string).includes(version)) {
+                    compilerItem = item as Element | null;
                     break;
                 }
             }
@@ -1038,26 +1086,29 @@ class CompilerSettings {
             return;
         }
         
-        const actionsDiv = compilerItem.querySelector('.compiler-actions');
+        const item = compilerItem as DomItem;
+        const actionsDiv = (item as Queryable).querySelector('.compiler-actions');
         if (!actionsDiv) {
             logWarn(`未找到编译器动作区域: ${version}`);
             return;
         }
         
-        logInfo(`找到编译器项，当前类: ${compilerItem.className}`);
+        const actions = actionsDiv as DomItem;
         
-        actionsDiv.innerHTML = '';
+        logInfo(`找到编译器项，当前类: ${item.className}`);
+        
+        actions.innerHTML = '';
         
         switch (newState) {
             case 'downloaded':
                 logInfo(`设置编译器为已下载状态: ${version}`);
-                compilerItem.classList.add('downloaded');
-                compilerItem.classList.remove('selected');
-                actionsDiv.innerHTML = `
+                item.classList.add('downloaded');
+                item.classList.remove('selected');
+                actions.innerHTML = `
                     <button class="select-btn" data-version="${version}">选择</button>
                     <span class="status downloaded-status">已下载</span>
                 `;
-                const selectBtn = actionsDiv.querySelector('.select-btn');
+                const selectBtn = (actions as Queryable).querySelector('.select-btn');
                 if (selectBtn) {
                     logInfo(`重新绑定选择按钮事件: ${version}`);
                     selectBtn.addEventListener('click', (e) => {
@@ -1070,8 +1121,8 @@ class CompilerSettings {
                 
             case 'selected':
                 logInfo(`设置编译器为已选中状态: ${version}`);
-                compilerItem.classList.add('downloaded', 'selected');
-                actionsDiv.innerHTML = `
+                item.classList.add('downloaded', 'selected');
+                actions.innerHTML = `
                     <span class="status selected-status">已选中</span>
                     <span class="status downloaded-status">已下载</span>
                 `;
@@ -1079,11 +1130,11 @@ class CompilerSettings {
                 
             case 'not-downloaded':
                 logInfo(`设置编译器为未下载状态: ${version}`);
-                compilerItem.classList.remove('downloaded', 'selected');
+                item.classList.remove('downloaded', 'selected');
                 break;
         }
         
-        logInfo(`编译器项状态已更新: ${version} -> ${newState}，新类: ${compilerItem.className}`);
+        logInfo(`编译器项状态已更新: ${version} -> ${newState}，新类: ${item.className}`);
     }
 
     async browseTestlib() {
@@ -1098,16 +1149,19 @@ class CompilerSettings {
                     ]
                 });
                 
-                if (!result.canceled && result.filePaths.length > 0) {
+                if (result && !result.canceled && result.filePaths && result.filePaths.length > 0) {
                     const testlibPath = result.filePaths[0];
                     
-                    const fileName = testlibPath.split(/[\\\/]/).pop().toLowerCase();
+                    const fileName = (testlibPath.split(/[\\\/]/).pop() || '').toLowerCase();
                     if (fileName !== 'testlib.h') {
                         this.showMessage((window.i18n ? window.i18n.t('compiler.selectTestlibFile') : '请选择testlib.h文件'), 'error');
                         return;
                     }
                     
-                    document.getElementById('testlib-path').value = testlibPath;
+                    const testlibPathInput = document.getElementById('testlib-path');
+                    if (testlibPathInput) {
+                        testlibPathInput.value = testlibPath;
+                    }
                     
                     if (window.electronAPI && window.electronAPI.saveSetting) {
                         await window.electronAPI.saveSetting('testlibPath', testlibPath);
@@ -1117,15 +1171,17 @@ class CompilerSettings {
             }
         } catch (error) {
             logError('选择testlib.h文件失败:', error);
-            this.showMessage((window.i18n ? window.i18n.t('compiler.selectTestlibFail', {error: error.message}) : '选择testlib.h文件失败: ' + error.message), 'error');
+            const errMsg = (error as Error).message;
+            this.showMessage((window.i18n ? window.i18n.t('compiler.selectTestlibFail', {error: errMsg}) : '选择testlib.h文件失败: ' + errMsg), 'error');
         }
     }
     
     async testTestlib() {
-        const testlibPath = document.getElementById('testlib-path').value;
+        const testlibPathInput = document.getElementById('testlib-path');
+        const testlibPath = testlibPathInput ? testlibPathInput.value : '';
         const resultDiv = document.getElementById('testlib-test-result');
 
-        const renderTestResult = (type, message) => {
+        const renderTestResult = (type: string, message: string) => {
             if (!resultDiv) return;
             resultDiv.classList.remove('is-success', 'is-error', 'is-testing');
             if (type === 'success') {
@@ -1146,8 +1202,9 @@ class CompilerSettings {
         renderTestResult('testing', '正在测试 Testlib 环境...');
         
         try {
-            if (window.electronAPI && window.electronAPI.testTestlib) {
-                const result = await window.electronAPI.testTestlib(testlibPath);
+            const ea = window.electronAPI as { testTestlib?: (testlibPath: string) => Promise<{ success?: boolean; testlibPath?: string; error?: string }> } | undefined;
+            if (ea?.testTestlib) {
+                const result = await ea.testTestlib(testlibPath);
                 
                 if (result.success) {
                     renderTestResult('success', 'Testlib 测试成功！');
@@ -1159,7 +1216,8 @@ class CompilerSettings {
             }
         } catch (error) {
             logError('测试Testlib失败:', error);
-            renderTestResult('error', `测试失败：${error.message}`);
+            const errMsg = (error as Error).message;
+            renderTestResult('error', `测试失败：${errMsg}`);
         }
     }
     
@@ -1251,11 +1309,11 @@ class CompilerSettings {
             testlibList.innerHTML = `
                 <div class="error-message">
                     <p>${window.i18n ? window.i18n.t('compiler.networkError') : 'Network error: could not fetch list'}</p>
-                    <p class="error-detail">${this.escapeHtml(error?.message || String(error))}</p>
+                    <p class="error-detail">${this.escapeHtml((error as { message?: string } | null | undefined)?.message || String(error))}</p>
                     <button class="retry-btn" data-i18n="compiler.retry">Retry</button>
                 </div>
             `;
-            const retryBtn = testlibList.querySelector('.retry-btn');
+            const retryBtn = (testlibList as Queryable).querySelector('.retry-btn');
             if (retryBtn) {
                 retryBtn.addEventListener('click', (e) => {
                     e.preventDefault();
@@ -1265,10 +1323,10 @@ class CompilerSettings {
         }
     }
     
-    addTestlibItemListeners(testlibDiv, testlib) {
+    addTestlibItemListeners(testlibDiv: HTMLElement, testlib: { version?: string }) {
         const downloadBtn = testlibDiv.querySelector('.download-btn');
         if (downloadBtn) {
-            downloadBtn.addEventListener('click', (e) => {
+            downloadBtn.addEventListener('click', (e: Event) => {
                 e.preventDefault();
                 this.downloadTestlib(testlib);
             });
@@ -1276,15 +1334,15 @@ class CompilerSettings {
         
         const selectBtn = testlibDiv.querySelector('.select-btn');
         if (selectBtn) {
-            selectBtn.addEventListener('click', (e) => {
+            selectBtn.addEventListener('click', (e: Event) => {
                 e.preventDefault();
-                this.selectTestlib(testlib.version);
+                this.selectTestlib(testlib.version as string);
             });
         }
     }
     
-    async downloadTestlib(testlib) {
-        const downloadBtn = document.querySelector(`button.download-btn[data-version="${testlib.version}"]`);
+    async downloadTestlib(testlib: { name?: string; version?: string; downloadUrl?: string }) {
+        const downloadBtn = (document as Queryable).querySelector(`button.download-btn[data-version="${testlib.version}"]`);
         if (!downloadBtn) return;
         
         try {
@@ -1294,7 +1352,7 @@ class CompilerSettings {
             this.showMessage(`开始下载 ${testlib.name} ${testlib.version}...`, 'info');
             
             if (window.electronAPI && window.electronAPI.downloadTestlib) {
-                const fullUrl = testlib.downloadUrl.startsWith('http') 
+                const fullUrl = (testlib.downloadUrl as string).startsWith('http') 
                     ? testlib.downloadUrl 
                     : `https://oicppide.com${testlib.downloadUrl}`;
                 
@@ -1304,7 +1362,7 @@ class CompilerSettings {
                     name: testlib.name
                 });
                 
-                if (result.success) {
+                if (result && result.success) {
                     this.showMessage(`${testlib.name} ${testlib.version} 下载并安装成功！`, 'success');
                     
                     downloadBtn.textContent = '已下载';
@@ -1314,17 +1372,18 @@ class CompilerSettings {
                     
                     if (result.testlibPath) {
                         await this.setTestlibPath(result.testlibPath);
-                        await this.selectTestlib(testlib.version);
+                        await this.selectTestlib(testlib.version as string);
                     }
                 } else {
-                    throw new Error(result.error || '下载失败');
+                    throw new Error(result?.error || '下载失败');
                 }
             } else {
                 throw new Error('下载 API 不可用');
             }
         } catch (error) {
             logError('下载Testlib失败:', error);
-            this.showMessage(`下载失败: ${error.message}`, 'error');
+            const errMsg = (error as Error).message;
+            this.showMessage(`下载失败: ${errMsg}`, 'error');
             
             if (downloadBtn) {
                 downloadBtn.disabled = false;
@@ -1333,12 +1392,12 @@ class CompilerSettings {
         }
     }
     
-    async selectTestlib(version) {
+    async selectTestlib(version: string) {
         try {
             if (window.electronAPI && window.electronAPI.selectTestlib) {
                 const result = await window.electronAPI.selectTestlib(version);
                 
-                if (result.success) {
+                if (result && result.success) {
                     this.showMessage(`已选择Testlib ${version}`, 'success');
                     
                     if (result.testlibPath) {
@@ -1347,47 +1406,60 @@ class CompilerSettings {
                     
                     const testlibItems = document.querySelectorAll('.compiler-item');
                     testlibItems.forEach(item => {
-                        const selectBtn = item.querySelector('.select-btn');
+                        const domItem = item as DomItem;
+                        const selectBtn = (domItem as Queryable).querySelector('.select-btn');
                         if (selectBtn) {
                             const itemVersion = selectBtn.getAttribute('data-version');
                             if (itemVersion === version) {
-                                item.classList.add('selected');
-                                const actionsDiv = item.querySelector('.compiler-actions');
-                                actionsDiv.innerHTML = `
-                                    <span class="status selected-status">已选中</span>
-                                    <span class="status downloaded-status">已下载</span>
-                                `;
-                            } else {
-                                item.classList.remove('selected');
-                                if (item.classList.contains('downloaded')) {
-                                    const actionsDiv = item.querySelector('.compiler-actions');
-                                    actionsDiv.innerHTML = `
-                                        <button class="select-btn" data-version="${itemVersion}">选择</button>
+                                domItem.classList.add('selected');
+                                const actionsDiv = (domItem as Queryable).querySelector('.compiler-actions');
+                                if (actionsDiv) {
+                                    const actions = actionsDiv as DomItem;
+                                    actions.innerHTML = `
+                                        <span class="status selected-status">已选中</span>
                                         <span class="status downloaded-status">已下载</span>
                                     `;
-                                    const newSelectBtn = actionsDiv.querySelector('.select-btn');
-                                    if (newSelectBtn) {
-                                        newSelectBtn.addEventListener('click', (e) => {
-                                            e.preventDefault();
-                                            this.selectTestlib(itemVersion);
-                                        });
+                                }
+                            } else {
+                                domItem.classList.remove('selected');
+                                if (domItem.classList.contains('downloaded')) {
+                                    const actionsDiv = (domItem as Queryable).querySelector('.compiler-actions');
+                                    if (actionsDiv) {
+                                        const actions = actionsDiv as DomItem;
+                                        actions.innerHTML = `
+                                            <button class="select-btn" data-version="${itemVersion}">选择</button>
+                                            <span class="status downloaded-status">已下载</span>
+                                        `;
+                                        const newSelectBtn = (actions as Queryable).querySelector('.select-btn');
+                                        if (newSelectBtn) {
+                                            newSelectBtn.addEventListener('click', (e) => {
+                                                e.preventDefault();
+                                                if (itemVersion) {
+                                                    this.selectTestlib(itemVersion);
+                                                }
+                                            });
+                                        }
                                     }
                                 }
                             }
                         }
                     });
                 } else {
-                    throw new Error(result.error || '选择失败');
+                    throw new Error(result?.error || '选择失败');
                 }
             }
         } catch (error) {
             logError('选择Testlib失败:', error);
-            this.showMessage(`选择失败: ${error.message}`, 'error');
+            const errMsg = (error as Error).message;
+            this.showMessage(`选择失败: ${errMsg}`, 'error');
         }
     }
     
-    async setTestlibPath(path) {
-        document.getElementById('testlib-path').value = path;
+    async setTestlibPath(path: string) {
+        const testlibPathInput = document.getElementById('testlib-path');
+        if (testlibPathInput) {
+            testlibPathInput.value = path;
+        }
         
         if (window.electronAPI && window.electronAPI.saveSetting) {
             await window.electronAPI.saveSetting('testlibPath', path);
@@ -1405,7 +1477,7 @@ class CompilerSettings {
         return [];
     }
     
-    async isTestlibSelected(version) {
+    async isTestlibSelected(version: string) {
         try {
             if (window.electronAPI && window.electronAPI.isTestlibSelected) {
                 return await window.electronAPI.isTestlibSelected(version);
@@ -1420,6 +1492,8 @@ class CompilerSettings {
         window.close();
     }
 }
+
+export default CompilerSettings;
 
 window.addEventListener('DOMContentLoaded', () => {
     new CompilerSettings();
