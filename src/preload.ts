@@ -1,19 +1,20 @@
+(() => {
 const { contextBridge, ipcRenderer, shell, clipboard } = require('electron');
 const path = require('path');
 
-const showToast = (message, type = 'info', durationMs = 1200) => {
+const showToast = (message: unknown, type = 'info', durationMs = 1200) => {
     try {
         const safeMsg = String(message ?? '');
         const safeType = ['info', 'success', 'error', 'warning'].includes(type) ? type : 'info';
         const dur = Number.isFinite(durationMs) ? durationMs : 1200;
 
-        const ensure = () => {
-            const existing = document.querySelector('.message-toast');
+        const ensure = (): HTMLElement => {
+            const existing = document.querySelector('.message-toast') as HTMLElement | null;
             if (existing) return existing;
             const div = document.createElement('div');
             div.className = 'message-toast info';
             div.style.pointerEvents = 'none';
-            document.body.appendChild(div);
+            document.body.appendChild(div as Node);
             return div;
         };
 
@@ -22,7 +23,7 @@ const showToast = (message, type = 'info', durationMs = 1200) => {
             toast.className = `message-toast ${safeType}`;
             toast.textContent = safeMsg;
             toast.style.display = 'block';
-            clearTimeout(toast.__hideTimer);
+            clearTimeout((toast as HTMLElement & { __hideTimer?: number }).__hideTimer);
             toast.__hideTimer = setTimeout(() => {
                 try {
                     toast.style.display = 'none';
@@ -39,14 +40,40 @@ const showToast = (message, type = 'info', durationMs = 1200) => {
     }
 };
 
-let md = null;
-let TurndownService = null;
-let turndownInstance = null;
+interface TurndownNode {
+    nodeName: string;
+    classList: { contains(name: string): boolean };
+    firstChild?: TurndownNode | null;
+    textContent?: string | null;
+    getAttribute?(name: string): string | null;
+    querySelector(selectors: string): TurndownNode | null;
+    isBlock?: boolean;
+    isCode?: boolean;
+}
 
-const normalizeMarkdownMath = (input) => {
+interface TurndownRuleOptions {
+    fence: string;
+    [key: string]: unknown;
+}
+
+interface TurndownInstance {
+    addRule(name: string, rule: unknown): void;
+    turndown(html: string): string;
+}
+interface MarkdownItInstance {
+    renderer: { rules: Record<string, unknown>; [key: string]: unknown };
+    render(text: string): string;
+    use(...args: unknown[]): this;
+    utils: { escapeHtml(s: string): string };
+    [key: string]: unknown;
+}
+let md: MarkdownItInstance | null = null;
+let turndownInstance: TurndownInstance | null = null;
+
+const normalizeMarkdownMath = (input: unknown) => {
     if (!input || typeof input !== 'string') return input;
 
-    const normalizeInlineMathInLine = (line) => {
+    const normalizeInlineMathInLine = (line: string) => {
         let out = '';
         let inCode = false;
         let codeFence = '';
@@ -144,8 +171,8 @@ const normalizeMarkdownMath = (input) => {
 };
 
 try {
-    TurndownService = require('turndown');
-    turndownInstance = new TurndownService({
+    const TurndownService = require('turndown');
+    const inst = new TurndownService({
         headingStyle: 'atx',
         hr: '---',
         bulletListMarker: '-',
@@ -155,67 +182,68 @@ try {
         strongDelimiter: '**',
         linkStyle: 'inlined',
     });
+    turndownInstance = inst as TurndownInstance;
 
-    turndownInstance.addRule('taskListItem', {
-        filter: function (node) {
+    inst.addRule('taskListItem', {
+        filter: function (node: TurndownNode) {
             return node.nodeName === 'LI' && 
                    node.classList.contains('task-list-item');
         },
-        replacement: function (content, node) {
+        replacement: function (content: string, node: TurndownNode) {
             const checkbox = node.querySelector('input[type="checkbox"]');
-            const checked = checkbox && checkbox.checked;
+            const checked = checkbox && (checkbox as { checked?: boolean }).checked;
             const prefix = checked ? '- [x] ' : '- [ ] ';
             return prefix + content.trim().replace(/^\[[ x]\]\s*/i, '') + '\n';
         }
     });
 
-    turndownInstance.addRule('fencedCodeBlock', {
-        filter: function (node) {
+    inst.addRule('fencedCodeBlock', {
+        filter: function (node: TurndownNode) {
             return (
                 node.nodeName === 'PRE' &&
                 node.firstChild &&
                 node.firstChild.nodeName === 'CODE'
             );
         },
-        replacement: function (content, node, options) {
+        replacement: function (content: string, node: TurndownNode, options: TurndownRuleOptions) {
             const code = node.firstChild;
-            const className = code.getAttribute('class') || '';
+            const className = (code as Element).getAttribute('class') || '';
             const langMatch = className.match(/language-(\S+)/);
             const lang = langMatch ? langMatch[1] : '';
             const fence = options.fence;
             
-            return '\n\n' + fence + lang + '\n' + code.textContent + '\n' + fence + '\n\n';
+            return '\n\n' + fence + lang + '\n' + ((code as Element).textContent as string) + '\n' + fence + '\n\n';
         }
     });
 
-    turndownInstance.addRule('hljsCodeBlock', {
-        filter: function (node) {
+    inst.addRule('hljsCodeBlock', {
+        filter: function (node: TurndownNode) {
             return (
                 node.nodeName === 'PRE' &&
                 node.classList.contains('hljs')
             );
         },
-        replacement: function (content, node, options) {
+        replacement: function (content: string, node: TurndownNode, options: TurndownRuleOptions) {
             const codeText = node.textContent || '';
             return '\n\n```\n' + codeText + '\n```\n\n';
         }
     });
-    turndownInstance.addRule('ignoreCopyButton', {
-        filter: function (node) {
+    inst.addRule('ignoreCopyButton', {
+        filter: function (node: TurndownNode) {
             return node.nodeName === 'BUTTON' && 
                    node.classList.contains('copy-code-btn');
         },
-        replacement: function () {
+        replacement: function (): string {
             return '';
         }
     });
 
-    turndownInstance.addRule('codeBlockWrapper', {
-        filter: function (node) {
+    inst.addRule('codeBlockWrapper', {
+        filter: function (node: TurndownNode) {
             return node.nodeName === 'DIV' && 
                    node.classList.contains('code-block-wrapper');
         },
-        replacement: function (content, node, options) {
+        replacement: function (content: string, node: TurndownNode, options: TurndownRuleOptions) {
             const pre = node.querySelector('pre');
             if (pre) {
                 const codeText = pre.textContent || '';
@@ -236,12 +264,12 @@ try {
     const imageFigures = require('markdown-it-image-figures');
     const hljs = require('highlight.js');
 
-    md = new MarkdownIt({
+    const instance = new MarkdownIt({
         // 不允许原始 HTML：markdown-it 不做 sanitize，恶意 .md 可直接注入脚本。
         html: false,
         linkify: true,
         typographer: true,
-        highlight: function (str, lang) {
+        highlight: function (str: string, lang: string) {
             if (lang && hljs.getLanguage(lang)) {
                 try {
                     return '<pre class="hljs"><code>' +
@@ -249,7 +277,7 @@ try {
                            '</code></pre>';
                 } catch (__) {}
             }
-            return '<pre class="hljs"><code>' + md.utils.escapeHtml(str) + '</code></pre>';
+            return '<pre class="hljs"><code>' + instance.utils.escapeHtml(str) + '</code></pre>';
         }
     })
     .use(mk, {
@@ -261,14 +289,16 @@ try {
         figcaption: true
     });
 
-    const defaultFence = md.renderer.rules.fence || function(tokens, idx, options, env, self) {
+    md = instance as MarkdownItInstance;
+
+    const defaultFence = instance.renderer.rules.fence || function(tokens: unknown[], idx: number, options: unknown, env: unknown, self: { renderToken(tokens: unknown[], idx: number, options: unknown): unknown }) {
         return self.renderToken(tokens, idx, options);
     };
 
-    md.renderer.rules.fence = function (tokens, idx, options, env, self) {
-        const token = tokens[idx];
+    instance.renderer.rules.fence = function (tokens: unknown[], idx: number, options: unknown, env: unknown, self: { renderToken(tokens: unknown[], idx: number, options: unknown): unknown }) {
+        const token = tokens[idx] as { content?: string; info?: string };
         const code = token.content;
-        const lang = token.info.trim();
+        const lang = (token.info as string).trim();
         
         let highlighted;
         try {
@@ -282,9 +312,9 @@ try {
                               '</code></pre>';
             }
         } catch (__) {
-            highlighted = '<pre class="hljs"><code>' + md.utils.escapeHtml(code) + '</code></pre>';
+            highlighted = '<pre class="hljs"><code>' + instance.utils.escapeHtml(code as string) + '</code></pre>';
         }
-        const encodedCode = encodeURIComponent(code);
+        const encodedCode = encodeURIComponent(code as string);
 
         return `<div class="code-block-wrapper" style="position: relative;">
             <button class="copy-code-btn" type="button" data-code="${encodedCode}"
@@ -294,14 +324,13 @@ try {
             ${highlighted}
         </div>`;
     };
-
-} catch (e) {
+    } catch (e) {
     console.error('Failed to initialize markdown-it:', e);
 }
 
 contextBridge.exposeInMainWorld('markdownAPI', {
-    render: (text, filePath) => {
-        const escapeHtmlText = (value) => String(value ?? '')
+    render: (text: string, filePath?: string) => {
+        const escapeHtmlText = (value: unknown) => String(value ?? '')
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
@@ -310,12 +339,12 @@ contextBridge.exposeInMainWorld('markdownAPI', {
         if (!md) return escapeHtmlText(text);
         try {
             const normalizedText = normalizeMarkdownMath(text || '');
-            const defaultImageRender = md.renderer.rules.image || function(tokens, idx, options, env, self) {
+            const defaultImageRender = (md.renderer.rules.image || function(tokens, idx, options, env, self) {
                 return self.renderToken(tokens, idx, options);
-            };
+            }) as (tokens: unknown, idx: unknown, options: unknown, env: unknown, self: { renderToken(...args: unknown[]): unknown }) => unknown;
 
-            md.renderer.rules.image = function (tokens, idx, options, env, self) {
-                const token = tokens[idx];
+            md.renderer.rules.image = function (tokens: unknown[], idx: number, options: unknown, env: unknown, self: { renderToken(tokens: unknown[], idx: number, options: unknown): unknown }) {
+                const token = tokens[idx] as { attrs: Array<[string, string]>; attrIndex(name: string): number };
                 const srcIndex = token.attrIndex('src');
                 if (srcIndex >= 0) {
                     let src = token.attrs[srcIndex][1];
@@ -335,7 +364,7 @@ contextBridge.exposeInMainWorld('markdownAPI', {
                 }
                 return defaultImageRender(tokens, idx, options, env, self);
             };
-            return md.render(normalizedText);
+            return md.render(normalizedText as string);
         } catch (err) {
             console.error('Markdown render error:', err);
             return escapeHtmlText(text);
@@ -344,7 +373,7 @@ contextBridge.exposeInMainWorld('markdownAPI', {
 });
 
 contextBridge.exposeInMainWorld('turndownAPI', {
-    toMarkdown: (html) => {
+    toMarkdown: (html: string) => {
         if (!turndownInstance) {
             console.warn('Turndown not initialized, returning plain text');
             const temp = document.createElement('div');
@@ -449,7 +478,7 @@ const IPC_EVENT_CHANNELS = new Set([
     'window-unmaximized'
 ]);
 
-function assertChannel(channel, allowed, kind) {
+function assertChannel(channel: unknown, allowed: Set<string>, kind: string) {
     if (typeof channel !== 'string' || !allowed.has(channel)) {
         // 不再把未白名单的通道交给主进程，防止任意 XSS 直接调用内部 IPC。
         try { console.warn(`[preload] blocked ${kind} on unlisted channel:`, channel); } catch (_) { }
@@ -461,7 +490,7 @@ function assertChannel(channel, allowed, kind) {
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 const BLOCKED_OPEN_EXTENSIONS = /\.(exe|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|msi|lnk|reg|hta|jar)$/i;
 
-const safeOpenExternal = (url) => {
+const safeOpenExternal = (url: unknown) => {
     try {
         const parsed = new URL(String(url || ''));
         if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
@@ -473,7 +502,7 @@ const safeOpenExternal = (url) => {
     }
 };
 
-const safeOpenPath = (targetPath) => {
+const safeOpenPath = (targetPath: unknown) => {
     const value = String(targetPath || '');
     if (BLOCKED_OPEN_EXTENSIONS.test(value)) {
         return Promise.reject(new Error('不允许直接打开可执行文件'));
@@ -482,27 +511,27 @@ const safeOpenPath = (targetPath) => {
 };
 
 const safeIpcRenderer = {
-    send: (channel, ...args) => {
+    send: (channel: string, ...args: unknown[]) => {
         if (!assertChannel(channel, IPC_SEND_CHANNELS, 'send')) return;
         return ipcRenderer.send(channel, ...args);
     },
-    invoke: (channel, ...args) => {
+    invoke: (channel: string, ...args: unknown[]) => {
         if (!assertChannel(channel, IPC_INVOKE_CHANNELS, 'invoke')) return Promise.reject(new Error('blocked channel'));
         return ipcRenderer.invoke(channel, ...args);
     },
-    on: (channel, listener) => {
+    on: (channel: string, listener: (...args: unknown[]) => void) => {
         if (!assertChannel(channel, IPC_EVENT_CHANNELS, 'on')) return () => { };
-        return ipcRenderer.on(channel, listener);
+        return ipcRenderer.on(channel, listener as (...args: unknown[]) => void);
     },
-    once: (channel, listener) => {
+    once: (channel: string, listener: (...args: unknown[]) => void) => {
         if (!assertChannel(channel, IPC_EVENT_CHANNELS, 'once')) return () => { };
-        return ipcRenderer.once(channel, listener);
+        return ipcRenderer.once(channel, listener as (...args: unknown[]) => void);
     },
-    removeListener: (channel, listener) => {
+    removeListener: (channel: string, listener: (...args: unknown[]) => void) => {
         if (!assertChannel(channel, IPC_EVENT_CHANNELS, 'removeListener')) return;
-        return ipcRenderer.removeListener(channel, listener);
+        return ipcRenderer.removeListener(channel, listener as (...args: unknown[]) => void);
     },
-    removeAllListeners: (channel) => {
+    removeAllListeners: (channel: string) => {
         if (!assertChannel(channel, IPC_EVENT_CHANNELS, 'removeAllListeners')) return;
         return ipcRenderer.removeAllListeners(channel);
     }
@@ -512,7 +541,7 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer: safeIpcRenderer,
     shell: {
         openExternal: safeOpenExternal,
-        showItemInFolder: (path) => shell.showItemInFolder(path),
+        showItemInFolder: (path: string) => shell.showItemInFolder(path),
         openPath: safeOpenPath
     }
 });
@@ -522,7 +551,7 @@ contextBridge.exposeInMainWorld('getElectronModule', () => {
         ipcRenderer: safeIpcRenderer,
         shell: {
             openExternal: safeOpenExternal,
-            showItemInFolder: (path) => shell.showItemInFolder(path),
+            showItemInFolder: (path: string) => shell.showItemInFolder(path),
             openPath: safeOpenPath
         }
     };
@@ -531,31 +560,31 @@ contextBridge.exposeInMainWorld('getElectronModule', () => {
 contextBridge.exposeInMainWorld('electronAPI', {
     openFile: () => ipcRenderer.send('open-file-dialog'),
     openFolder: () => ipcRenderer.send('open-folder-dialog'),
-    saveFile: (filePath, content) => ipcRenderer.invoke('save-file', filePath, content),
-    saveAsFile: (content) => ipcRenderer.invoke('save-as-file', content),
-    readFileContent: (filePath) => ipcRenderer.invoke('read-file-content', filePath),
-    readFileBuffer: (filePath) => safeIpcRenderer.invoke('read-file-buffer', filePath),
-    readZipTextFiles: (zipPath) => ipcRenderer.invoke('read-zip-text-files', zipPath),
-    extractZipEntry: (zipPath, entryName, targetPath) => ipcRenderer.invoke('extract-zip-entry', zipPath, entryName, targetPath),
-    showItemInFolder: (filePath) => ipcRenderer.invoke('open-path', filePath, { reveal: true }),
-    openPath: (targetPath, options = {}) => ipcRenderer.invoke('open-path', targetPath, options),
-    showOpenDialog: (options) => ipcRenderer.invoke('show-open-dialog', options),
-    showSaveDialog: (options) => ipcRenderer.invoke('show-save-dialog', options),
+    saveFile: (filePath: string, content: string) => ipcRenderer.invoke('save-file', filePath, content),
+    saveAsFile: (content: string) => ipcRenderer.invoke('save-as-file', content),
+    readFileContent: (filePath: string) => ipcRenderer.invoke('read-file-content', filePath),
+    readFileBuffer: (filePath: string) => safeIpcRenderer.invoke('read-file-buffer', filePath),
+    readZipTextFiles: (zipPath: string) => ipcRenderer.invoke('read-zip-text-files', zipPath),
+    extractZipEntry: (zipPath: string, entryName: string, targetPath: string) => ipcRenderer.invoke('extract-zip-entry', zipPath, entryName, targetPath),
+    showItemInFolder: (filePath: string) => ipcRenderer.invoke('open-path', filePath, { reveal: true }),
+    openPath: (targetPath: string, options: Record<string, unknown> = {}) => ipcRenderer.invoke('open-path', targetPath, options),
+    showOpenDialog: (options: Record<string, unknown>) => ipcRenderer.invoke('show-open-dialog', options),
+    showSaveDialog: (options: Record<string, unknown>) => ipcRenderer.invoke('show-save-dialog', options),
 
-    saveTempFile: (filePath, content) => ipcRenderer.invoke('save-temp-file', filePath, content),
-    saveBinaryTempFile: (fileName, base64Data) => ipcRenderer.invoke('save-binary-temp-file', fileName, base64Data),
-    loadTempFile: (filePath) => ipcRenderer.invoke('load-temp-file', filePath),
-    deleteTempFile: (filePath) => ipcRenderer.invoke('delete-temp-file', filePath),
+    saveTempFile: (filePath: string, content: string) => ipcRenderer.invoke('save-temp-file', filePath, content),
+    saveBinaryTempFile: (fileName: string, base64Data: string) => ipcRenderer.invoke('save-binary-temp-file', fileName, base64Data),
+    loadTempFile: (filePath: string) => ipcRenderer.invoke('load-temp-file', filePath),
+    deleteTempFile: (filePath: string) => ipcRenderer.invoke('delete-temp-file', filePath),
 
     getAllSettings: () => ipcRenderer.invoke('get-all-settings'),
     getSettings: () => ipcRenderer.invoke('get-settings'),
-    sendSettingsPreview: (settings) => ipcRenderer.send('settings-preview', settings),
-    updateSettings: (newSettings) => ipcRenderer.invoke('update-settings', newSettings),
-    updateEditorSettings: (editorSettings) => ipcRenderer.invoke('update-editor-settings', editorSettings),
+    sendSettingsPreview: (settings: Record<string, unknown>) => ipcRenderer.send('settings-preview', settings),
+    updateSettings: (newSettings: Record<string, unknown>) => ipcRenderer.invoke('update-settings', newSettings),
+    updateEditorSettings: (editorSettings: Record<string, unknown>) => ipcRenderer.invoke('update-editor-settings', editorSettings),
     resetSettings: () => ipcRenderer.invoke('reset-settings'),
     exportSettings: () => ipcRenderer.invoke('export-settings'),
     importSettings: () => ipcRenderer.invoke('import-settings'),
-    saveSetting: (key, value) => ipcRenderer.invoke('save-setting', key, value),
+    saveSetting: (key: string, value: unknown) => ipcRenderer.invoke('save-setting', key, value),
 
     openCompilerSettings: () => ipcRenderer.invoke('open-compiler-settings'),
     openEditorSettings: () => ipcRenderer.invoke('open-editor-settings'),
@@ -568,151 +597,151 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getBuildInfo: () => ipcRenderer.invoke('get-build-info'),
 
     getDownloadedCompilers: () => ipcRenderer.invoke('get-downloaded-compilers'),
-    downloadCompiler: (config) => ipcRenderer.invoke('download-compiler', config),
-    selectCompiler: (version) => ipcRenderer.invoke('select-compiler', version),
+    downloadCompiler: (config: Record<string, unknown>) => ipcRenderer.invoke('download-compiler', config),
+    selectCompiler: (version: string) => ipcRenderer.invoke('select-compiler', version),
 
 
     getDownloadedTestlibs: () => ipcRenderer.invoke('get-downloaded-testlibs'),
-    downloadTestlib: (config) => ipcRenderer.invoke('download-testlib', config),
-    selectTestlib: (version) => ipcRenderer.invoke('select-testlib', version),
-    testTestlib: (testlibPath) => ipcRenderer.invoke('test-testlib', testlibPath),
+    downloadTestlib: (config: Record<string, unknown>) => ipcRenderer.invoke('download-testlib', config),
+    selectTestlib: (version: string) => ipcRenderer.invoke('select-testlib', version),
+    testTestlib: (testlibPath: string) => ipcRenderer.invoke('test-testlib', testlibPath),
 
-    compileFile: (options) => ipcRenderer.invoke('compile-file', options),
-    runExecutable: (options) => ipcRenderer.invoke('run-executable', options),
-    runProgram: (executablePath, input, timeLimit, memoryLimit) => ipcRenderer.invoke('run-program', executablePath, input, timeLimit, memoryLimit),
-    runInteractive: (options) => ipcRenderer.invoke('run-interactive', options),
+    compileFile: (options: Record<string, unknown>) => ipcRenderer.invoke('compile-file', options),
+    runExecutable: (options: Record<string, unknown>) => ipcRenderer.invoke('run-executable', options),
+    runProgram: (executablePath: string | Record<string, unknown>, input?: unknown, timeLimit?: number, memoryLimit?: number) => ipcRenderer.invoke('run-program', executablePath, input, timeLimit, memoryLimit),
+    runInteractive: (options: Record<string, unknown>) => ipcRenderer.invoke('run-interactive', options),
 
-    readDirectory: (dirPath) => ipcRenderer.invoke('read-directory', dirPath),
-    renameFile: (oldPath, newPath) => ipcRenderer.invoke('rename-file', oldPath, newPath),
-    deleteFile: (filePath) => ipcRenderer.invoke('delete-file', filePath),
-    clearDirectoryContents: (dirPath) => ipcRenderer.invoke('clear-directory-contents', dirPath),
-    writeFile: (filePath, content) => ipcRenderer.invoke('write-file', filePath, content),
-    createFile: (filePath, content) => ipcRenderer.invoke('create-file', filePath, content),
-    createFolder: (folderPath) => ipcRenderer.invoke('create-folder', folderPath),
-    checkFileExists: (filePath) => ipcRenderer.invoke('check-file-exists', filePath),
-    getPathInfo: (filePath) => ipcRenderer.invoke('get-path-info', filePath),
-    ensureDirectory: (dirPath) => ipcRenderer.invoke('ensure-directory', dirPath),
-    watchFile: (filePath) => ipcRenderer.invoke('watch-file', filePath),
-    unwatchFile: (filePath) => ipcRenderer.invoke('unwatch-file', filePath),
+    readDirectory: (dirPath: string) => ipcRenderer.invoke('read-directory', dirPath),
+    renameFile: (oldPath: string, newPath: string) => ipcRenderer.invoke('rename-file', oldPath, newPath),
+    deleteFile: (filePath: string) => ipcRenderer.invoke('delete-file', filePath),
+    clearDirectoryContents: (dirPath: string) => ipcRenderer.invoke('clear-directory-contents', dirPath),
+    writeFile: (filePath: string, content: string) => ipcRenderer.invoke('write-file', filePath, content),
+    createFile: (filePath: string, content: string) => ipcRenderer.invoke('create-file', filePath, content),
+    createFolder: (folderPath: string) => ipcRenderer.invoke('create-folder', folderPath),
+    checkFileExists: (filePath: string) => ipcRenderer.invoke('check-file-exists', filePath),
+    getPathInfo: (filePath: string) => ipcRenderer.invoke('get-path-info', filePath),
+    ensureDirectory: (dirPath: string) => ipcRenderer.invoke('ensure-directory', dirPath),
+    watchFile: (filePath: string) => ipcRenderer.invoke('watch-file', filePath),
+    unwatchFile: (filePath: string) => ipcRenderer.invoke('unwatch-file', filePath),
 
-    pathJoin: (...paths) => ipcRenderer.invoke('path-join', ...paths),
-    pathDirname: (filePath) => ipcRenderer.invoke('path-dirname', filePath),
+    pathJoin: (...paths: string[]) => ipcRenderer.invoke('path-join', ...paths),
+    pathDirname: (filePath: string) => ipcRenderer.invoke('path-dirname', filePath),
     getHomeDir: () => ipcRenderer.invoke('get-home-dir'),
-    ensureDir: (dirPath) => ipcRenderer.invoke('ensure-dir', dirPath),
+    ensureDir: (dirPath: string) => ipcRenderer.invoke('ensure-dir', dirPath),
 
     getTerminalFeatureStatus: () => ipcRenderer.invoke('terminal-feature-status'),
-    createTerminal: (options) => ipcRenderer.invoke('terminal-create', options),
-    writeTerminal: (terminalId, data) => ipcRenderer.invoke('terminal-write', terminalId, data),
-    resizeTerminal: (terminalId, cols, rows) => ipcRenderer.invoke('terminal-resize', terminalId, cols, rows),
-    killTerminal: (terminalId) => ipcRenderer.invoke('terminal-kill', terminalId),
+    createTerminal: (options: Record<string, unknown>) => ipcRenderer.invoke('terminal-create', options),
+    writeTerminal: (terminalId: string, data: string) => ipcRenderer.invoke('terminal-write', terminalId, data),
+    resizeTerminal: (terminalId: string, cols: number, rows: number) => ipcRenderer.invoke('terminal-resize', terminalId, cols, rows),
+    killTerminal: (terminalId: string) => ipcRenderer.invoke('terminal-kill', terminalId),
     listTerminals: () => ipcRenderer.invoke('terminal-list'),
-    getTerminalTTY: (terminalId) => ipcRenderer.invoke('terminal-get-tty', terminalId),
+    getTerminalTTY: (terminalId: string) => ipcRenderer.invoke('terminal-get-tty', terminalId),
 
-    onMenuSaveFile: (callback) => ipcRenderer.on('menu-save-file', callback),
-    onApplySettingsPreview: (callback) => ipcRenderer.on('apply-settings-preview', (event, ...args) => callback(...args)),
-    onSettingsApplied: (callback) => ipcRenderer.on('settings-applied', (event, ...args) => callback(...args)),
-    onMenuFormatCode: (callback) => ipcRenderer.on('menu-format-code', callback),
-    onMenuFindReplace: (callback) => ipcRenderer.on('menu-find-replace', callback),
-    onMenuCompile: (callback) => ipcRenderer.on('menu-compile', callback),
-    onMenuCompileRun: (callback) => ipcRenderer.on('menu-compile-run', callback),
-    onMenuDebug: (callback) => ipcRenderer.on('menu-debug', callback),
-    onMenuNewTempFile: (callback) => ipcRenderer.on('menu-new-temp-file', callback),
-    onMenuOpenFile: (callback) => ipcRenderer.on('menu-open-file', callback),
-    onMenuOpenFolder: (callback) => ipcRenderer.on('menu-open-folder', callback),
-    onMenuSaveAs: (callback) => ipcRenderer.on('menu-save-as', callback),
-    onMenuOpenTerminal: (callback) => ipcRenderer.on('menu-open-terminal', callback),
-    onMenuOpenBrowser: (callback) => ipcRenderer.on('menu-open-browser', callback),
-    onMenuNewBrowserTab: (callback) => ipcRenderer.on('menu-new-browser-tab', callback),
-    onMenuAbout: (callback) => ipcRenderer.on('menu-about', callback),
-    onMenuSettings: (callback) => ipcRenderer.on('menu-settings', callback),
-    onMenuCheckUpdates: (callback) => ipcRenderer.on('menu-check-updates', callback),
+    onMenuSaveFile: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-save-file', callback),
+    onApplySettingsPreview: (callback: (...args: unknown[]) => void) => ipcRenderer.on('apply-settings-preview', (event: unknown, ...args: unknown[]) => callback(...args)),
+    onSettingsApplied: (callback: (...args: unknown[]) => void) => ipcRenderer.on('settings-applied', (event: unknown, ...args: unknown[]) => callback(...args)),
+    onMenuFormatCode: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-format-code', callback),
+    onMenuFindReplace: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-find-replace', callback),
+    onMenuCompile: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-compile', callback),
+    onMenuCompileRun: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-compile-run', callback),
+    onMenuDebug: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-debug', callback),
+    onMenuNewTempFile: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-new-temp-file', callback),
+    onMenuOpenFile: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-open-file', callback),
+    onMenuOpenFolder: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-open-folder', callback),
+    onMenuSaveAs: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-save-as', callback),
+    onMenuOpenTerminal: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-open-terminal', callback),
+    onMenuOpenBrowser: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-open-browser', callback),
+    onMenuNewBrowserTab: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-new-browser-tab', callback),
+    onMenuAbout: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-about', callback),
+    onMenuSettings: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-settings', callback),
+    onMenuCheckUpdates: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-check-updates', callback),
     getUpdateDownloadStatus: () => ipcRenderer.invoke('get-update-download-status'),
-    onUpdateDownloadStatus: (callback) => ipcRenderer.on('update-download-status', (_event, payload) => callback && callback(payload)),
-    onAppToast: (callback) => ipcRenderer.on('app-toast', (_event, payload) => callback && callback(payload)),
+    onUpdateDownloadStatus: (callback: (payload: unknown) => void) => ipcRenderer.on('update-download-status', (_event: unknown, payload: unknown) => callback && callback(payload)),
+    onAppToast: (callback: (payload: unknown) => void) => ipcRenderer.on('app-toast', (_event: unknown, payload: unknown) => callback && callback(payload)),
 
-    onShowDebugDevelopingMessage: (callback) => ipcRenderer.on('show-debug-developing-message', callback),
-    onSettingsChanged: (callback) => ipcRenderer.on('settings-changed', callback),
-    onSettingsReset: (callback) => ipcRenderer.on('settings-reset', callback),
-    onSettingsImported: (callback) => ipcRenderer.on('settings-imported', callback),
-    onThemeChanged: (callback) => ipcRenderer.on('theme-changed', callback),
-    onFileOpened: (callback) => ipcRenderer.on('file-opened', callback),
-    onFileSaved: (callback) => ipcRenderer.on('file-saved', (event, filePath, error) => callback(filePath, error)),
-    onFolderOpened: (callback) => ipcRenderer.on('folder-opened', (event, folderPath) => callback(folderPath)),
-    reportWorkspacePath: (folderPath) => ipcRenderer.send('workspace-path-report', folderPath),
-    onFileOpenedFromArgs: (callback) => ipcRenderer.on('file-opened-from-args', (event, data) => callback(data)),
+    onShowDebugDevelopingMessage: (callback: (...args: unknown[]) => void) => ipcRenderer.on('show-debug-developing-message', callback),
+    onSettingsChanged: (callback: (...args: unknown[]) => void) => ipcRenderer.on('settings-changed', callback),
+    onSettingsReset: (callback: (...args: unknown[]) => void) => ipcRenderer.on('settings-reset', callback),
+    onSettingsImported: (callback: (...args: unknown[]) => void) => ipcRenderer.on('settings-imported', callback),
+    onThemeChanged: (callback: (theme: string) => void) => ipcRenderer.on('theme-changed', callback),
+    onFileOpened: (callback: (...args: unknown[]) => void) => ipcRenderer.on('file-opened', callback),
+    onFileSaved: (callback: (filePath: unknown, error: unknown) => void) => ipcRenderer.on('file-saved', (event: unknown, filePath: unknown, error: unknown) => callback(filePath, error)),
+    onFolderOpened: (callback: (folderPath: unknown) => void) => ipcRenderer.on('folder-opened', (event: unknown, folderPath: unknown) => callback(folderPath)),
+    reportWorkspacePath: (folderPath: string) => ipcRenderer.send('workspace-path-report', folderPath),
+    onFileOpenedFromArgs: (callback: (data: unknown) => void) => ipcRenderer.on('file-opened-from-args', (event: unknown, data: unknown) => callback(data)),
     consumeStartupWorkspaceToOpen: () => ipcRenderer.invoke('consume-startup-workspace-to-open'),
-    onExternalFileChange: (callback) => {
+    onExternalFileChange: (callback: (payload: unknown) => void) => {
         if (typeof callback !== 'function') return () => { };
-        const listener = (_event, payload) => callback(payload);
+        const listener = (_event: unknown, payload: unknown) => callback(payload);
         ipcRenderer.on('external-file-changed', listener);
         return () => ipcRenderer.removeListener('external-file-changed', listener);
     },
-    onSampleTesterCreateProblem: (callback) => ipcRenderer.on('sample-tester-create-problem', (_e, data) => callback && callback(data)),
-    onTerminalData: (callback) => ipcRenderer.on('terminal-data', (_event, payload) => callback && callback(payload)),
-    onTerminalExit: (callback) => ipcRenderer.on('terminal-exit', (_event, payload) => callback && callback(payload)),
+    onSampleTesterCreateProblem: (callback: (data: unknown) => void) => ipcRenderer.on('sample-tester-create-problem', (_e: unknown, data: unknown) => callback && callback(data)),
+    onTerminalData: (callback: (payload: unknown) => void) => ipcRenderer.on('terminal-data', (_event: unknown, payload: unknown) => callback && callback(payload)),
+    onTerminalExit: (callback: (payload: unknown) => void) => ipcRenderer.on('terminal-exit', (_event: unknown, payload: unknown) => callback && callback(payload)),
 
     getCpuThreads: () => ipcRenderer.invoke('get-cpu-threads'),
 
-    sendFeedback: (message) => ipcRenderer.invoke('send-feedback', message),
+    sendFeedback: (message: string) => ipcRenderer.invoke('send-feedback', message),
     listClientLogs: () => ipcRenderer.invoke('list-client-logs'),
-    uploadClientLog: (filePath) => ipcRenderer.invoke('upload-client-log', filePath),
+    uploadClientLog: (filePath: string) => ipcRenderer.invoke('upload-client-log', filePath),
     getDeviceInfo: () => ipcRenderer.invoke('get-device-info'),
     getEncodedToken: () => ipcRenderer.invoke('get-encoded-token'),
 
-    openExternal: (url) => ipcRenderer.invoke('open-external', url),
+    openExternal: (url: string) => ipcRenderer.invoke('open-external', url),
 
     getLanguage: () => ipcRenderer.invoke('get-language'),
-    getLanguageFile: (langCode) => ipcRenderer.invoke('get-language-file', langCode),
+    getLanguageFile: (langCode: string) => ipcRenderer.invoke('get-language-file', langCode),
     getAvailableLanguages: () => ipcRenderer.invoke('get-available-languages'),
-    onLanguageChanged: (callback) => ipcRenderer.on('language-changed', (_event, langCode) => callback && callback(langCode)),
+    onLanguageChanged: (callback: (langCode: string) => void) => ipcRenderer.on('language-changed', (_event: unknown, langCode: string) => callback && callback(langCode)),
 
     startIdeLogin: () => ipcRenderer.invoke('ide-login-start'),
     getIdeLoginStatus: () => ipcRenderer.invoke('ide-login-status'),
     logoutIdeAccount: () => ipcRenderer.invoke('ide-logout'),
-    cloudSyncRequest: (payload) => ipcRenderer.invoke('cloud-sync-request', payload),
+    cloudSyncRequest: (payload: Record<string, unknown>) => ipcRenderer.invoke('cloud-sync-request', payload),
     backupSettingsToCloud: () => ipcRenderer.invoke('backup-settings-to-cloud'),
     getSettingsBackupInfo: () => ipcRenderer.invoke('get-settings-backup-info'),
     syncSettingsFromCloud: () => ipcRenderer.invoke('sync-settings-from-cloud'),
-    onIdeLoginUpdated: (callback) => ipcRenderer.on('ide-login-updated', (_event, payload) => callback && callback(payload)),
-    onIdeLoginError: (callback) => ipcRenderer.on('ide-login-error', (_event, payload) => callback && callback(payload)),
+    onIdeLoginUpdated: (callback: (payload: unknown) => void) => ipcRenderer.on('ide-login-updated', (_event: unknown, payload: unknown) => callback && callback(payload)),
+    onIdeLoginError: (callback: (payload: unknown) => void) => ipcRenderer.on('ide-login-error', (_event: unknown, payload: unknown) => callback && callback(payload)),
 
     getRecentFiles: () => ipcRenderer.invoke('get-recent-files'),
-    openRecentFile: (filePath) => ipcRenderer.invoke('open-recent-file', filePath),
+    openRecentFile: (filePath: string) => ipcRenderer.invoke('open-recent-file', filePath),
 
     getFileHistory: () => ipcRenderer.invoke('get-file-history'),
-    addToFileHistory: (filePath) => ipcRenderer.invoke('add-to-file-history', filePath),
-    openFileFromHistory: (filePath) => ipcRenderer.invoke('open-file-from-history', filePath),
+    addToFileHistory: (filePath: string) => ipcRenderer.invoke('add-to-file-history', filePath),
+    openFileFromHistory: (filePath: string) => ipcRenderer.invoke('open-file-from-history', filePath),
     clearFileHistory: () => ipcRenderer.invoke('clear-file-history'),
-    saveLastOpenTabs: (tabs) => ipcRenderer.invoke('save-last-open-tabs', tabs),
+    saveLastOpenTabs: (tabs: unknown) => ipcRenderer.invoke('save-last-open-tabs', tabs),
     getLastOpenTabs: () => ipcRenderer.invoke('get-last-open-tabs'),
-    onMenuOpenFileHistory: (callback) => ipcRenderer.on('menu-open-file-history', callback),
+    onMenuOpenFileHistory: (callback: (...args: unknown[]) => void) => ipcRenderer.on('menu-open-file-history', callback),
 
     versions: process.versions,
 
     relaunchApp: () => ipcRenderer.invoke('relaunch-app'),
 
-    clipboardWriteText: (text) => ipcRenderer.invoke('clipboard-write-text', text),
+    clipboardWriteText: (text: string) => ipcRenderer.invoke('clipboard-write-text', text),
     clipboardReadText: () => ipcRenderer.invoke('clipboard-read-text'),
 
-    walkDirectory: (dirPath, options) => ipcRenderer.invoke('walk-directory', dirPath, options),
+    walkDirectory: (dirPath: string, options?: { includeExts?: string[]; excludeGlobs?: string[]; maxFiles?: number }) => ipcRenderer.invoke('walk-directory', dirPath, options),
 
-    lspStart: (options) => ipcRenderer.invoke('lsp-start', options),
+    lspStart: (options: Record<string, unknown>) => ipcRenderer.invoke('lsp-start', options),
     lspStop: () => ipcRenderer.invoke('lsp-stop'),
-    lspRestart: (options) => ipcRenderer.invoke('lsp-restart', options),
-    lspRequest: (method, params) => ipcRenderer.invoke('lsp-request', method, params),
-    lspNotify: (method, params) => ipcRenderer.invoke('lsp-notify', method, params),
-    onLspNotification: (callback) => ipcRenderer.on('lsp-notification', (_event, payload) => callback && callback(payload)),
+    lspRestart: (options: Record<string, unknown>) => ipcRenderer.invoke('lsp-restart', options),
+    lspRequest: (method: string, params: unknown) => ipcRenderer.invoke('lsp-request', method, params),
+    lspNotify: (method: string, params: unknown) => ipcRenderer.invoke('lsp-notify', method, params),
+    onLspNotification: (callback: (payload: unknown) => void) => ipcRenderer.on('lsp-notification', (_event: unknown, payload: unknown) => callback && callback(payload)),
 
-    onRequestSaveAll: (callback) => ipcRenderer.on('request-save-all', () => callback && callback()),
+    onRequestSaveAll: (callback: () => void) => ipcRenderer.on('request-save-all', () => callback && callback()),
     notifySaveAllComplete: () => ipcRenderer.send('save-all-complete'),
-    notifySaveAllFailed: (payload) => ipcRenderer.send('save-all-failed', payload || {}),
+    notifySaveAllFailed: (payload: Record<string, unknown>) => ipcRenderer.send('save-all-failed', payload || {}),
 
     // === 内置浏览器 API ===
-    browserResolveUrl: (url) => ipcRenderer.invoke('browser-resolve-url', url),
-    browserGetPageTitle: (url) => ipcRenderer.invoke('browser-get-page-title', url),
-    onBrowserOpenNewTab: (callback) => {
+    browserResolveUrl: (url: string) => ipcRenderer.invoke('browser-resolve-url', url),
+    browserGetPageTitle: (url: string) => ipcRenderer.invoke('browser-get-page-title', url),
+    onBrowserOpenNewTab: (callback: (payload: unknown) => void) => {
         if (typeof callback !== 'function') return () => {};
-        const listener = (_event, payload) => callback(payload);
+        const listener = (_event: unknown, payload: unknown) => callback(payload);
         ipcRenderer.on('browser-open-new-tab', listener);
         return () => ipcRenderer.removeListener('browser-open-new-tab', listener);
     }
@@ -722,20 +751,20 @@ contextBridge.exposeInMainWorld('electronIPC', {
     ...safeIpcRenderer,
     ipcRenderer: safeIpcRenderer,
     // 返回取消函数，避免调用方拿到包装函数后无法 removeListener（监听器泄漏）。
-    on: (channel, listener) => {
+    on: (channel: string, listener: (...args: unknown[]) => void) => {
         const wrapped = channel === 'file-saved'
-            ? (event, filePath, error) => listener(event, filePath, error)
+            ? (event: unknown, filePath: unknown, error: unknown) => listener(event, filePath, error)
             : listener;
-        ipcRenderer.on(channel, wrapped);
+        ipcRenderer.on(channel, wrapped as (...args: unknown[]) => void);
         return () => {
-            try { ipcRenderer.removeListener(channel, wrapped); } catch (_) { }
+            try { ipcRenderer.removeListener(channel, wrapped as (...args: unknown[]) => void); } catch (_) { }
         };
     },
-    once: (channel, listener) => {
+    once: (channel: string, listener: (...args: unknown[]) => void) => {
         const wrapped = channel === 'file-saved'
-            ? (event, filePath, error) => listener(event, filePath, error)
+            ? (event: unknown, filePath: unknown, error: unknown) => listener(event, filePath, error)
             : listener;
-        ipcRenderer.once(channel, wrapped);
+        ipcRenderer.once(channel, wrapped as (...args: unknown[]) => void);
         return () => {
             try { ipcRenderer.removeListener(channel, wrapped); } catch (_) { }
         };
@@ -753,15 +782,15 @@ contextBridge.exposeInMainWorld('process', {
 
 // 不再向渲染进程暴露 Node Buffer（仅用于构造二进制内容，已有 btoa/FileReader 兜底）。
 
-const safeSendLog = (level, args) => {
+const safeSendLog = (level: string, args: unknown[]) => {
     try {
-        let meta = undefined;
+        let meta: { source: string; ts: number; userAgent: string | undefined; stack: string | undefined } | undefined = undefined;
         if (level === 'warn' || level === 'error') {
             meta = {
                 source: 'renderer',
                 ts: Date.now(),
                 userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
-                stack: (() => { try { throw new Error('__trace__'); } catch (e) { return e.stack; } })(),
+                stack: (() => { try { throw new Error('__trace__'); } catch (e) { return (e as { stack?: string }).stack; } })(),
             };
         }
         ipcRenderer.send('logger-log', { level, args, meta });
@@ -776,8 +805,10 @@ const safeSendLog = (level, args) => {
     }
 };
 
-contextBridge.exposeInMainWorld('logInfo', (...args) => safeSendLog('info', args));
-contextBridge.exposeInMainWorld('logWarn', (...args) => safeSendLog('warn', args));
-contextBridge.exposeInMainWorld('logError', (...args) => safeSendLog('error', args));
-contextBridge.exposeInMainWorld('logwarn', (...args) => safeSendLog('warn', args));
-contextBridge.exposeInMainWorld('logerror', (...args) => safeSendLog('error', args));
+contextBridge.exposeInMainWorld('logInfo', (...args: unknown[]) => safeSendLog('info', args));
+contextBridge.exposeInMainWorld('logWarn', (...args: unknown[]) => safeSendLog('warn', args));
+contextBridge.exposeInMainWorld('logError', (...args: unknown[]) => safeSendLog('error', args));
+contextBridge.exposeInMainWorld('logwarn', (...args: unknown[]) => safeSendLog('warn', args));
+contextBridge.exposeInMainWorld('logerror', (...args: unknown[]) => safeSendLog('error', args));
+
+})();

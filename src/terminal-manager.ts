@@ -1,16 +1,32 @@
-const os = require('os');
-const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
-const { spawn, spawnSync } = require('child_process');
+import * as os from 'os';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { spawn, spawnSync, ChildProcessWithoutNullStreams } from 'child_process';
+import { createRequire } from 'module';
+const localRequire = createRequire(__filename);
 
-let pty = null;
-let ptyLoadError = null;
-let ptyLoadTargets = [];
+let pty: unknown = null;
+let ptyLoadError: unknown = null;
+let ptyLoadTargets: string[] = [];
 
-function tryLoadPty(moduleId) {
+interface TerminalSession {
+    id: string;
+    shell: string;
+    cwd: string;
+    cols: number;
+    rows: number;
+    createdAt: number;
+    backend: 'pty' | 'process';
+    pty?: { write?: (data: string) => void; resize?: (cols: number, rows: number) => void; kill?: () => void; pid?: number };
+    process?: ChildProcessWithoutNullStreams;
+    wrappedWithScript?: boolean;
+    name?: string;
+}
+
+function tryLoadPty(moduleId: string) {
     try {
-        return require(moduleId);
+        return localRequire(moduleId);
     } catch (error) {
         ptyLoadError = error;
         return null;
@@ -18,7 +34,7 @@ function tryLoadPty(moduleId) {
 }
 
 function resolvePackagedNodePtyCandidates() {
-    const candidates = [];
+    const candidates: string[] = [];
 
     // In packaged apps, node-pty native binaries should live under app.asar.unpacked.
     if (process.resourcesPath) {
@@ -60,7 +76,9 @@ if (!pty) {
 }
 
 class IntegratedTerminalManager {
-    constructor(options = {}) {
+    sessions: Map<string, TerminalSession>;
+    sendToRenderer: (channel: string, ...args: unknown[]) => void;
+    constructor(options: { sendToRenderer?: (channel: string, ...args: unknown[]) => void } = {}) {
         this.sessions = new Map();
         this.sendToRenderer = typeof options.sendToRenderer === 'function'
             ? options.sendToRenderer
@@ -82,7 +100,7 @@ class IntegratedTerminalManager {
 
         if (this._isInteractiveFallbackAvailable()) {
             const message = ptyLoadError
-                ? (ptyLoadError.message || String(ptyLoadError))
+                ? ((ptyLoadError as { message?: string }).message || String(ptyLoadError))
                 : 'node-pty not installed';
             const targetInfo = ptyLoadTargets.length > 0
                 ? `\n尝试位置: ${ptyLoadTargets.join(' | ')}`
@@ -97,7 +115,7 @@ class IntegratedTerminalManager {
 
         if (this._isProcessFallbackAvailable() && process.platform === 'win32') {
             const message = ptyLoadError
-                ? (ptyLoadError.message || String(ptyLoadError))
+                ? ((ptyLoadError as { message?: string }).message || String(ptyLoadError))
                 : 'node-pty not installed';
             const targetInfo = ptyLoadTargets.length > 0
                 ? `\n尝试位置: ${ptyLoadTargets.join(' | ')}`
@@ -110,7 +128,7 @@ class IntegratedTerminalManager {
         }
 
         const message = ptyLoadError
-            ? (ptyLoadError.message || String(ptyLoadError))
+            ? ((ptyLoadError as { message?: string }).message || String(ptyLoadError))
             : 'node-pty not installed';
         const targetInfo = ptyLoadTargets.length > 0
             ? `\n尝试位置: ${ptyLoadTargets.join(' | ')}`
@@ -146,7 +164,7 @@ class IntegratedTerminalManager {
         return process.env.SHELL || '/bin/bash';
     }
 
-    _extractExecutablePath(shellValue) {
+    _extractExecutablePath(shellValue: string) {
         const raw = String(shellValue || '').trim();
         if (!raw) {
             return '';
@@ -167,12 +185,12 @@ class IntegratedTerminalManager {
         return raw.slice(0, firstSpace).trim();
     }
 
-    _buildShellCandidates(preferredShell) {
+    _buildShellCandidates(preferredShell: string) {
         const preferred = this._extractExecutablePath(preferredShell);
-        const envShell = this._extractExecutablePath(process.env.SHELL);
-        const candidates = [];
+        const envShell = this._extractExecutablePath(process.env.SHELL || '');
+        const candidates: string[] = [];
 
-        const pushCandidate = (value) => {
+        const pushCandidate = (value: string) => {
             const next = this._extractExecutablePath(value);
             if (!next) {
                 return;
@@ -194,7 +212,7 @@ class IntegratedTerminalManager {
 
         if (process.platform === 'win32') {
             pushCandidate(envShell);
-            pushCandidate(process.env.POWERSHELL_EXE);
+            pushCandidate(process.env.POWERSHELL_EXE || '');
             pushCandidate('powershell.exe');
             pushCandidate('pwsh.exe');
             pushCandidate('cmd.exe');
@@ -210,7 +228,7 @@ class IntegratedTerminalManager {
         return candidates;
     }
 
-    _isUsableShellCandidate(shellPath) {
+    _isUsableShellCandidate(shellPath: string) {
         const candidate = this._extractExecutablePath(shellPath);
         if (!candidate) {
             return false;
@@ -243,7 +261,7 @@ class IntegratedTerminalManager {
         }
     }
 
-    _resolveDefaultArgs(shellPath) {
+    _resolveDefaultArgs(shellPath: string) {
         const lower = String(shellPath || '').toLowerCase();
         if (process.platform === 'win32') {
             if (lower.includes('powershell')) {
@@ -256,7 +274,7 @@ class IntegratedTerminalManager {
     }
 
     _resolveFallbackCwd() {
-        const candidates = [];
+        const candidates: string[] = [];
         try {
             candidates.push(process.cwd());
         } catch (_) {
@@ -285,7 +303,7 @@ class IntegratedTerminalManager {
         return process.platform === 'win32' ? 'C:\\' : '/';
     }
 
-    _resolveCwd(candidate) {
+    _resolveCwd(candidate: string) {
         const fallback = this._resolveFallbackCwd();
         if (!candidate || typeof candidate !== 'string') {
             return fallback;
@@ -304,7 +322,7 @@ class IntegratedTerminalManager {
     }
 
     _buildSpawnEnv() {
-        const nextEnv = {};
+        const nextEnv: Record<string, string> = {};
         for (const [key, value] of Object.entries(process.env || {})) {
             if (typeof key !== 'string' || !key) {
                 continue;
@@ -348,7 +366,7 @@ class IntegratedTerminalManager {
         return nextEnv;
     }
 
-    _resolveProcessFallbackArgs(shellPath, requestedArgs) {
+    _resolveProcessFallbackArgs(shellPath: string, requestedArgs: string[] | null) {
         if (Array.isArray(requestedArgs) && requestedArgs.length > 0) {
             return requestedArgs;
         }
@@ -368,10 +386,10 @@ class IntegratedTerminalManager {
         return [];
     }
 
-    _resolveProcessFallbackSpawnSpec(shellPath, args) {
+    _resolveProcessFallbackSpawnSpec(shellPath: string, args: string[]) {
         const normalizedArgs = Array.isArray(args) ? args : [];
 
-        const quotePosixArg = (value) => {
+        const quotePosixArg = (value: unknown) => {
             const text = String(value ?? '');
             if (!text) {
                 return "''";
@@ -421,7 +439,7 @@ class IntegratedTerminalManager {
         };
     }
 
-    _runShellPreflight(shellPath, args, cwd, env) {
+    _runShellPreflight(shellPath: string, args: string[], cwd: string, env: Record<string, string>) {
         if (process.platform !== 'darwin') {
             return { ok: true, detail: '' };
         }
@@ -461,17 +479,17 @@ class IntegratedTerminalManager {
         } catch (error) {
             return {
                 ok: false,
-                detail: error?.message || String(error)
+                detail: (error as { message?: string } | null | undefined)?.message || String(error)
             };
         }
     }
 
-    _spawnProcessFallbackSession({ shellPath, requestedArgs, cwd, env, cols, rows, name }) {
+    _spawnProcessFallbackSession({ shellPath, requestedArgs, cwd, env, cols, rows, name }: { shellPath: string; requestedArgs: string[] | null; cwd: string; env: Record<string, string>; cols: number; rows: number; name?: string }) {
         const args = this._resolveProcessFallbackArgs(shellPath, requestedArgs);
         const preflight = this._runShellPreflight(shellPath, [], cwd, env);
         if (!preflight.ok) {
             const err = new Error(`兼容终端预检查失败: ${preflight.detail}`);
-            err.code = 'SHELL_PREFLIGHT_FAILED';
+            (err as { code?: string }).code = 'SHELL_PREFLIGHT_FAILED';
             throw err;
         }
 
@@ -485,7 +503,7 @@ class IntegratedTerminalManager {
         });
 
         const sessionId = crypto.randomUUID();
-        const session = {
+        const session: TerminalSession = {
             id: sessionId,
             shell: shellPath,
             cwd,
@@ -502,7 +520,7 @@ class IntegratedTerminalManager {
 
         this.sessions.set(sessionId, session);
 
-        const onData = (data) => {
+        const onData = (data: string | Buffer) => {
             this.sendToRenderer('terminal-data', {
                 terminalId: sessionId,
                 data: typeof data === 'string' ? data : Buffer.from(data || '').toString('utf8')
@@ -515,7 +533,7 @@ class IntegratedTerminalManager {
         child.on('error', (error) => {
             this.sendToRenderer('terminal-data', {
                 terminalId: sessionId,
-                data: `\r\n[Error] 兼容终端进程异常: ${error?.message || String(error)}\r\n`
+                data: `\r\n[Error] 兼容终端进程异常: ${(error as { message?: string } | null | undefined)?.message || String(error)}\r\n`
             });
         });
 
@@ -540,11 +558,11 @@ class IntegratedTerminalManager {
         };
     }
 
-    createSession(options = {}) {
+    createSession(options: { shell?: string; args?: string[]; cols?: number; rows?: number; cwd?: string; name?: string } = {}) {
         if (!this.isAvailable()) {
             const status = this.getStatus();
             const err = new Error(`${status.reason}: ${status.detail}`);
-            err.code = 'TERMINAL_UNAVAILABLE';
+            (err as { code?: string }).code = 'TERMINAL_UNAVAILABLE';
             throw err;
         }
 
@@ -558,12 +576,12 @@ class IntegratedTerminalManager {
             .filter((candidate) => this._isUsableShellCandidate(candidate));
         const cols = Number.isFinite(Number(options.cols)) ? Math.max(40, Math.floor(Number(options.cols))) : 120;
         const rows = Number.isFinite(Number(options.rows)) ? Math.max(8, Math.floor(Number(options.rows))) : 30;
-        const cwd = this._resolveCwd(options.cwd);
+        const cwd = this._resolveCwd(options.cwd || '');
         const spawnEnv = this._buildSpawnEnv();
 
         if (shellCandidates.length === 0) {
             const err = new Error('未找到可用的 shell 候选项');
-            err.code = 'SHELL_UNAVAILABLE';
+            (err as { code?: string }).code = 'SHELL_UNAVAILABLE';
             throw err;
         }
 
@@ -571,10 +589,10 @@ class IntegratedTerminalManager {
             if (!this._isInteractiveFallbackAvailable()) {
                 const status = this.getStatus();
                 const err = new Error(`${status.reason}: ${status.detail}`);
-                err.code = 'TERMINAL_REQUIRES_PTY';
+                (err as { code?: string }).code = 'TERMINAL_REQUIRES_PTY';
                 throw err;
             }
-            const fallbackErrors = [];
+            const fallbackErrors: string[] = [];
             for (const fallbackShell of shellCandidates) {
                 try {
                     return this._spawnProcessFallbackSession({
@@ -587,20 +605,20 @@ class IntegratedTerminalManager {
                         name: options.name
                     });
                 } catch (fallbackError) {
-                    fallbackErrors.push(`${fallbackShell} -> ${fallbackError?.message || String(fallbackError)}`);
+                    fallbackErrors.push(`${fallbackShell} -> ${(fallbackError as { message?: string } | null | undefined)?.message || String(fallbackError)}`);
                 }
             }
 
             const err = new Error(`兼容终端启动失败: ${fallbackErrors.join(' || ') || '未知错误'}`);
-            err.code = 'PROCESS_FALLBACK_FAILED';
+            (err as { code?: string }).code = 'PROCESS_FALLBACK_FAILED';
             throw err;
         }
 
-        let ptyProcess = null;
+        let ptyProcess: { onData: (cb: (data: string | Buffer) => void) => void; onExit: (cb: (event: { exitCode?: number; signal?: string }) => void) => void; pid: number } | null = null;
         let activeShell = shellCandidates[0];
         let activeArgs = requestedArgs || this._resolveDefaultArgs(activeShell);
-        let lastSpawnError = null;
-        const spawnErrors = [];
+        let lastSpawnError: unknown = null;
+        const spawnErrors: string[] = [];
 
         for (let index = 0; index < shellCandidates.length; index += 1) {
             const candidateShell = shellCandidates[index];
@@ -615,7 +633,7 @@ class IntegratedTerminalManager {
 
             for (const argsAttempt of attempts) {
                 try {
-                    ptyProcess = pty.spawn(candidateShell, argsAttempt, {
+                    ptyProcess = (pty as { spawn: (cmd: string, args: string[], opts: unknown) => { onData: (cb: (data: string | Buffer) => void) => void; onExit: (cb: (event: { exitCode?: number; signal?: string }) => void) => void; pid: number } }).spawn(candidateShell, argsAttempt, {
                         name: 'xterm-256color',
                         cols,
                         rows,
@@ -628,7 +646,7 @@ class IntegratedTerminalManager {
                     break;
                 } catch (error) {
                     lastSpawnError = error;
-                    const errMsg = error?.message || String(error);
+                    const errMsg = (error as { message?: string } | null | undefined)?.message || String(error);
                     spawnErrors.push(`${candidateShell} ${JSON.stringify(argsAttempt)} -> ${errMsg}`);
                 }
             }
@@ -639,7 +657,7 @@ class IntegratedTerminalManager {
         }
 
         if (!ptyProcess) {
-            const fallbackErrors = [];
+            const fallbackErrors: string[] = [];
             for (const candidateShell of shellCandidates) {
                 try {
                     return this._spawnProcessFallbackSession({
@@ -652,24 +670,24 @@ class IntegratedTerminalManager {
                         name: options.name
                     });
                 } catch (fallbackError) {
-                    fallbackErrors.push(`${candidateShell} -> ${fallbackError?.message || String(fallbackError)}`);
+                    fallbackErrors.push(`${candidateShell} -> ${(fallbackError as { message?: string } | null | undefined)?.message || String(fallbackError)}`);
                 }
             }
 
             const detail = lastSpawnError
-                ? (lastSpawnError.message || String(lastSpawnError))
+                ? ((lastSpawnError as { message?: string }).message || String(lastSpawnError))
                 : '未知错误';
             const attempted = shellCandidates.join(' | ');
             const trace = spawnErrors.length > 0 ? `; node-pty: ${spawnErrors.join(' || ')}` : '';
             const fallbackTrace = fallbackErrors.length > 0 ? `; 兼容终端: ${fallbackErrors.join(' || ')}` : '';
             const err = new Error(`启动 shell 失败: ${detail}. 尝试候选: ${attempted}${trace}${fallbackTrace}`);
-            err.code = 'SHELL_SPAWN_FAILED';
+            (err as { code?: string }).code = 'SHELL_SPAWN_FAILED';
             throw err;
         }
 
         const sessionId = crypto.randomUUID();
 
-        const session = {
+        const session: TerminalSession = {
             id: sessionId,
             shell: activeShell,
             cwd,
@@ -685,14 +703,15 @@ class IntegratedTerminalManager {
 
         this.sessions.set(sessionId, session);
 
-        ptyProcess.onData((data) => {
+        const ptyInstance = ptyProcess;
+        ptyInstance.onData((data) => {
             this.sendToRenderer('terminal-data', {
                 terminalId: sessionId,
                 data
             });
         });
 
-        ptyProcess.onExit((event = {}) => {
+        ptyInstance.onExit((event: { exitCode?: number; signal?: string } = {}) => {
             this.sessions.delete(sessionId);
             this.sendToRenderer('terminal-exit', {
                 terminalId: sessionId,
@@ -708,12 +727,12 @@ class IntegratedTerminalManager {
             name: session.name,
             cols,
             rows,
-            pid: ptyProcess.pid,
+            pid: ptyInstance.pid,
             backend: 'pty'
         };
     }
 
-    write(terminalId, data) {
+    write(terminalId: string, data: string) {
         const session = this.sessions.get(terminalId);
         if (!session) {
             return false;
@@ -735,11 +754,11 @@ class IntegratedTerminalManager {
             return false;
         }
 
-        session.pty.write(String(data ?? ''));
+        (session.pty as { write(s: string): void }).write(String(data ?? ''));
         return true;
     }
 
-    resize(terminalId, cols, rows) {
+    resize(terminalId: string, cols: number, rows: number) {
         const session = this.sessions.get(terminalId);
         if (!session) {
             return false;
@@ -757,11 +776,11 @@ class IntegratedTerminalManager {
             return false;
         }
 
-        session.pty.resize(nextCols, nextRows);
+        (session.pty as { resize(c: number, r: number): void }).resize(nextCols, nextRows);
         return true;
     }
 
-    kill(terminalId) {
+    kill(terminalId: string) {
         const session = this.sessions.get(terminalId);
         if (!session) {
             return false;
@@ -782,7 +801,7 @@ class IntegratedTerminalManager {
         }
 
         try {
-            session.pty.kill();
+            (session.pty as { kill(): void }).kill();
         } catch (_) {}
         this.sessions.delete(terminalId);
         return true;
@@ -802,7 +821,7 @@ class IntegratedTerminalManager {
         }));
     }
 
-    _resolveSessionPid(session) {
+    _resolveSessionPid(session: TerminalSession) {
         if (!session) {
             return null;
         }
@@ -810,10 +829,10 @@ class IntegratedTerminalManager {
         const pid = session.backend === 'process'
             ? session.process?.pid
             : session.pty?.pid;
-        return Number.isInteger(pid) && pid > 0 ? pid : null;
+        return typeof pid === 'number' && Number.isInteger(pid) && pid > 0 ? pid : null;
     }
 
-    _resolvePosixTTYFromPid(pid) {
+    _resolvePosixTTYFromPid(pid: number) {
         if (process.platform === 'darwin') {
             try {
                 const ps = spawnSync('ps', ['-p', String(pid), '-o', 'tty='], { encoding: 'utf8' });
@@ -876,7 +895,7 @@ class IntegratedTerminalManager {
         return null;
     }
 
-    getSessionTTY(terminalId) {
+    getSessionTTY(terminalId: string) {
         if (process.platform !== 'linux' && process.platform !== 'darwin') {
             return null;
         }
@@ -902,4 +921,4 @@ class IntegratedTerminalManager {
     }
 }
 
-module.exports = IntegratedTerminalManager;
+export default IntegratedTerminalManager;
