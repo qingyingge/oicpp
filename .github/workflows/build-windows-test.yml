@@ -99,6 +99,7 @@ jobs:
         run: |
           npm run prebuild:buildinfo
           npm run prebuild:icons
+          npm run build:ts
           npx electron-builder --win dir
 
       - name: Verify packaged language files

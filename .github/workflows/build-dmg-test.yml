@@ -34,6 +34,7 @@ jobs:
           npm run prebuild:buildinfo
           npm run prebuild:icons
           test -f build/icons/png/512x512.png
+          npm run build:ts
           npx electron-builder --mac dmg
 
       - name: Upload .dmg artifact
