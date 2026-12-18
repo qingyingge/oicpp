@@ -1,4 +1,20 @@
+declare class CloudSyncPanel {
+    activate(): void;
+    setLoggedInState(visible: boolean): void;
+}
+
 class SidebarManager {
+    currentPanel: string;
+    panels: Record<string, { activate: () => void }>;
+    _pendingResizeRaf: number | null;
+    _pendingResizeIsTimeout: boolean;
+    resizer: HTMLElement | null = null;
+    sidebar: HTMLElement | null = null;
+    sidebarPanel: HTMLElement | null = null;
+    isCollapsed: boolean = false;
+    savedWidth: number | null = null;
+    _prevWidth: string | null = null;
+    _wasCollapsed: boolean = false;
     constructor() {
         this.currentPanel = 'files';
         this.panels = {
@@ -41,25 +57,27 @@ class SidebarManager {
         const sidebarIcons = document.querySelectorAll('.sidebar-icon');
         logInfo('setupEventListeners: 找到', sidebarIcons.length, '个侧边栏图标');
         sidebarIcons.forEach((icon, index) => {
-            logInfo('绑定事件监听器到图标', index, '面板名:', icon.dataset.panel);
-            icon.tabIndex = 0;
-            icon.setAttribute('role', 'button');
-            icon.addEventListener('click', (e) => {
+            const iconEl = icon as HTMLElement;
+            logInfo('绑定事件监听器到图标', index, '面板名:', iconEl.dataset?.panel);
+            iconEl.tabIndex = 0;
+            iconEl.setAttribute('role', 'button');
+            iconEl.addEventListener('click', (e) => {
                 e.preventDefault();
-                icon.focus({ preventScroll: true });
-                const panelName = e.currentTarget.dataset.panel;
+                iconEl.focus({ preventScroll: true });
+                const panelName = (e.currentTarget as HTMLElement)?.dataset?.panel;
                 logInfo('图标被点击，面板名:', panelName);
                 this.showPanel(panelName);
             });
-            icon.addEventListener('keydown', (e) => {
-                if (e.key !== 'Enter' && e.key !== ' ') return;
-                e.preventDefault();
-                e.stopPropagation();
-                this.showPanel(icon.dataset.panel);
+            icon.addEventListener('keydown', (e: Event) => {
+                const ke = e as KeyboardEvent;
+                if (ke.key !== 'Enter' && ke.key !== ' ') return;
+                ke.preventDefault();
+                ke.stopPropagation();
+                this.showPanel(icon.dataset?.panel);
             });
         });
 
-        const sidebarIconsContainer = document.querySelector('.sidebar-icons');
+        const sidebarIconsContainer = document.querySelector?.('.sidebar-icons');
         if (sidebarIconsContainer) {
             sidebarIconsContainer.addEventListener('dblclick', (e) => {
                 e.preventDefault();
@@ -71,8 +89,9 @@ class SidebarManager {
     }
 
     setupActiveFileListener() {
-        window.addEventListener('oicpp:active-file-changed', (event) => {
-            const filePath = event?.detail?.filePath;
+        window.addEventListener('oicpp:active-file-changed', (event: Event) => {
+            const ce = event as CustomEvent;
+            const filePath = ce?.detail?.filePath;
             const isCloudFile = typeof filePath === 'string' && /^cloud:/i.test(filePath);
             this.updateCloudPanelLocks();
             if (isCloudFile && ['debug', 'samples', 'compare'].includes(this.currentPanel)) {
@@ -82,10 +101,10 @@ class SidebarManager {
     }
 
     setupResizer() {
-        const sidebar = document.querySelector('.sidebar');
-        const resizer = document.querySelector('.sidebar-resizer');
-        const mainContainer = document.querySelector('.main-container');
-        const sidebarPanel = document.querySelector('.sidebar-panel');
+        const sidebar = document.querySelector?.('.sidebar') as HTMLElement | null;
+        const resizer = document.querySelector?.('.sidebar-resizer') as HTMLElement | null;
+        const mainContainer = document.querySelector?.('.main-container');
+        const sidebarPanel = document.querySelector?.('.sidebar-panel') as HTMLElement | null;
 
         if (!sidebar || !resizer || !mainContainer || !sidebarPanel) return;
 
@@ -98,7 +117,7 @@ class SidebarManager {
         this.sidebarPanel = sidebarPanel;
         this.isCollapsed = false;
 
-        resizer.addEventListener('mousedown', (e) => {
+        resizer.addEventListener('mousedown', (e: MouseEvent) => {
             e.preventDefault();
             isResizing = true;
             startX = e.clientX;
@@ -111,7 +130,7 @@ class SidebarManager {
             document.addEventListener('selectstart', preventSelection);
         });
 
-        document.addEventListener('mousemove', (e) => {
+        document.addEventListener('mousemove', (e: MouseEvent) => {
             if (!isResizing) return;
 
             e.preventDefault();
@@ -146,7 +165,7 @@ class SidebarManager {
             document.removeEventListener('selectstart', preventSelection);
 
             const width = sidebar.offsetWidth;
-            localStorage.setItem('sidebar-width', width);
+            localStorage.setItem('sidebar-width', String(width));
 
             this.scheduleEditorResize(true);
             setTimeout(() => {
@@ -154,7 +173,7 @@ class SidebarManager {
             }, 100);
         });
 
-        function preventSelection(e) {
+        function preventSelection(e: Event) {
             e.preventDefault();
             return false;
         }
@@ -175,7 +194,7 @@ class SidebarManager {
 
         setTimeout(() => {
             const welcomeContainer = document.getElementById('welcome-container');
-            const editorArea = document.querySelector('.editor-area');
+            const editorArea = document.querySelector?.('.editor-area') as HTMLElement | null;
 
             const isWelcomeVisible = welcomeContainer &&
                 (welcomeContainer.style.display === 'block' ||
@@ -209,7 +228,7 @@ class SidebarManager {
     }
 
     hideForWelcome() {
-        const sidebar = this.sidebar || document.querySelector('.sidebar');
+        const sidebar = (this.sidebar || document.querySelector?.('.sidebar')) as HTMLElement | null;
         if (sidebar) {
             if (sidebar.classList.contains('hidden')) return;
             try {
@@ -222,7 +241,7 @@ class SidebarManager {
     }
 
     showForEditor() {
-        const sidebar = this.sidebar || document.querySelector('.sidebar');
+        const sidebar = (this.sidebar || document.querySelector?.('.sidebar')) as HTMLElement | null;
         if (sidebar) {
             sidebar.classList.remove('hidden');
             try {
@@ -277,13 +296,13 @@ class SidebarManager {
         this.sidebarPanel.style.display = '';
 
         const currentWidth = parseInt(this.sidebar.style.width, 10);
-        const rememberedWidth = parseInt(this.savedWidth, 10);
-        const storedWidth = parseInt(localStorage.getItem('sidebar-width'), 10);
+        const rememberedWidth = parseInt(String(this.savedWidth || ''), 10);
+        const storedWidth = parseInt(String(localStorage.getItem('sidebar-width') || ''), 10);
         const width = [currentWidth, rememberedWidth, storedWidth]
             .find(candidate => Number.isFinite(candidate) && candidate >= 200) || 350;
         this.sidebar.style.width = width + 'px';
 
-        localStorage.setItem('sidebar-width', width);
+        localStorage.setItem('sidebar-width', String(width));
         localStorage.removeItem('sidebar-collapsed');
 
         logInfo('侧边栏已展开，宽度:', width, 'isCollapsed:', this.isCollapsed);
@@ -301,7 +320,7 @@ class SidebarManager {
 
     checkResizeStatus() {
         const welcomeContainer = document.getElementById('welcome-container');
-        const editorArea = document.querySelector('.editor-area');
+        const editorArea = document.querySelector?.('.editor-area') as HTMLElement | null;
         const isWelcomeVisible = welcomeContainer && welcomeContainer.style.display === 'block';
         const isEditorVisible = editorArea && editorArea.style.display !== 'none';
         const isResizerEnabled = this.resizer && this.resizer.style.display !== 'none';
@@ -322,9 +341,10 @@ class SidebarManager {
 
     triggerEditorResize() {
         if (window.monaco && window.editorManager && window.editorManager.currentEditor) {
+            const editor = window.editorManager.currentEditor;
             setTimeout(() => {
-                if (window.editorManager.currentEditor.layout) {
-                    window.editorManager.currentEditor.layout();
+                if (editor.layout) {
+                    editor.layout();
                 }
             }, 50);
         }
@@ -357,7 +377,7 @@ class SidebarManager {
                 this._pendingResizeRaf = null;
                 this._pendingResizeIsTimeout = false;
                 this.triggerEditorResize();
-            }, 50);
+            }, 50) as unknown as number;
             this._pendingResizeIsTimeout = true;
             return;
         }
@@ -376,7 +396,7 @@ class SidebarManager {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
 
-                const fileExplorer = this.panels.files;
+                const fileExplorer = this.panels.files as unknown as { hasWorkspace: boolean; currentPath: string; createNewFile: () => void; createNewFolder: () => void; refresh: () => void; batchDelete: () => void };
                 logInfo('检查工作区状态:', fileExplorer ? fileExplorer.hasWorkspace : '文件管理器不存在', '路径:', fileExplorer ? fileExplorer.currentPath : 'N/A');
                 if (!fileExplorer || !fileExplorer.hasWorkspace) {
                     logInfo('没有工作区，无法执行操作');
@@ -401,7 +421,7 @@ class SidebarManager {
         });
     }
 
-    showPanel(panelName) {
+    showPanel(panelName: string) {
         logInfo('showPanel called, panelName:', panelName, 'isCollapsed:', this.isCollapsed);
         this.updateCloudPanelLocks();
         if (this.isCloudFileActive() && ['debug', 'samples', 'compare'].includes(panelName)) {
@@ -422,7 +442,7 @@ class SidebarManager {
         const icons = document.querySelectorAll('.sidebar-icon');
         icons.forEach(icon => {
             icon.classList.remove('active');
-            if (icon.dataset.panel === panelName) {
+            if (icon.dataset?.panel === panelName) {
                 icon.classList.add('active');
             }
         });
@@ -447,7 +467,7 @@ class SidebarManager {
 
         if (panelName === 'compare' && this.panels.compare) {
             setTimeout(() => {
-                this.panels.compare.checkCompilerAndUpdate();
+                (this.panels.compare as unknown as { checkCompilerAndUpdate: () => void }).checkCompilerAndUpdate();
             }, 100);
         }
     }
@@ -456,21 +476,22 @@ class SidebarManager {
         return this.currentPanel;
     }
 
-    getPanelManager(panelName) {
+    getPanelManager(panelName: string) {
         return this.panels[panelName];
     }
 
     updateFileExplorerButtons() {
         const fileButtons = document.querySelectorAll('#files-panel .icon-btn');
-        const fileExplorer = this.panels.files;
+        const fileExplorer = this.panels.files as unknown as { hasWorkspace: boolean };
         const hasWorkspace = fileExplorer && fileExplorer.hasWorkspace;
 
         fileButtons.forEach((btn, index) => {
             // 新建文件、新建文件夹、批量删除在无工作区时禁用；刷新始终可用
             if (index === 0 || index === 1 || index === 3) {
-                btn.disabled = !hasWorkspace;
-                btn.style.opacity = hasWorkspace ? '1' : '0.5';
-                btn.style.cursor = hasWorkspace ? 'pointer' : 'not-allowed';
+                const btnEl = btn as HTMLElement;
+                btnEl.disabled = !hasWorkspace;
+                btnEl.style.opacity = hasWorkspace ? '1' : '0.5';
+                btnEl.style.cursor = hasWorkspace ? 'pointer' : 'not-allowed';
             }
         });
     }
@@ -492,7 +513,7 @@ class SidebarManager {
         const locked = this.isCloudFileActive();
         const lockTargets = ['debug', 'samples', 'compare'];
         lockTargets.forEach(panel => {
-            const icon = document.querySelector(`.sidebar-icon[data-panel="${panel}"]`);
+            const icon = document.querySelector?.(`.sidebar-icon[data-panel="${panel}"]`);
             if (!icon) return;
             if (locked) {
                 icon.classList.add('disabled');
@@ -506,9 +527,9 @@ class SidebarManager {
         });
     }
 
-    setCloudPanelVisible(visible) {
+    setCloudPanelVisible(visible: boolean) {
         const show = !!visible;
-        const icon = document.querySelector('.sidebar-icon.cloud-sync-icon');
+        const icon = document.querySelector?.('.sidebar-icon.cloud-sync-icon') as HTMLElement | null;
         const panel = document.getElementById('cloud-panel');
         if (icon) {
             icon.style.display = show ? 'flex' : 'none';
@@ -525,8 +546,9 @@ class SidebarManager {
         if (!show && this.currentPanel === 'cloud') {
             this.showPanel('files');
         }
-        if (this.panels.cloud && typeof this.panels.cloud.setLoggedInState === 'function') {
-            this.panels.cloud.setLoggedInState(show);
+        const cloudPanel = this.panels.cloud as { setLoggedInState?: (visible: boolean) => void };
+        if (cloudPanel && typeof cloudPanel.setLoggedInState === 'function') {
+            cloudPanel.setLoggedInState(show);
         }
     }
 }
