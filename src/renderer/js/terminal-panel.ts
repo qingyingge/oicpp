@@ -27,10 +27,58 @@ const TERMINAL_NERD_FONT_FALLBACKS = [
     'RobotoMono NFM'
 ];
 
+import type { Terminal as XTermTerminal, ILink, IBufferLine } from 'xterm';
+import type { FitAddon } from 'xterm-addon-fit';
+
+interface TerminalSession {
+    terminalId: string;
+    tab: HTMLButtonElement;
+    pane: HTMLDivElement;
+    mount: HTMLDivElement;
+    terminal: XTermTerminal;
+    fitAddon: FitAddon;
+    remoteId: string | null;
+    cwd: string | null;
+    shell: string | null;
+    inputBridge: ((text: string) => void) | null;
+    muteRemoteOutput: boolean;
+}
+
+interface DragState {
+    startY: number;
+    startHeight: number;
+}
+
+interface AppLike {
+    settings: Record<string, unknown>;
+    getActiveFilePath?: () => string | null;
+    isCloudFilePath?: (path: string) => boolean;
+    [key: string]: unknown;
+}
+
 class IntegratedTerminalPanel {
-    constructor(options = {}) {
+    getApp: () => AppLike | null;
+    sessions: Map<string, TerminalSession>;
+    activeId: string | null;
+    visible: boolean;
+    initialized: boolean;
+    status: { available: boolean; reason: string; detail: string };
+    panel: HTMLElement | null;
+    resizer: HTMLElement | null;
+    tabs: HTMLElement | null;
+    body: HTMLElement | null;
+    empty: HTMLElement | null;
+    statusNode: HTMLElement | null;
+    newBtn: HTMLElement | null;
+    hideBtn: HTMLElement | null;
+    counter: number;
+    panelHeight: number;
+    _dragState: DragState | null;
+    fixedTerminalFontSize: number;
+    _resizeObserver: ResizeObserver | null;
+    constructor(options: { getApp?: () => AppLike | null } = {}) {
         this.getApp = typeof options.getApp === 'function' ? options.getApp : () => null;
-        this.sessions = new Map();
+        this.sessions = new Map<string, TerminalSession>();
         this.activeId = null;
         this.visible = false;
         this.initialized = false;
@@ -76,6 +124,12 @@ class IntegratedTerminalPanel {
     }
 
     bindEvents() {
+        const tabs = this.tabs;
+        const body = this.body;
+        if (!tabs || !body) {
+            return;
+        }
+
         this.newBtn?.addEventListener('click', () => {
             this.open({ createIfNone: true, forceCreate: true });
         });
@@ -100,30 +154,38 @@ class IntegratedTerminalPanel {
             });
         }
 
+        const panel = this.panel;
+        if (!panel) {
+            return;
+        }
+
         this._resizeObserver = new ResizeObserver(() => {
             this.fitActiveTerminal();
         });
-        this._resizeObserver.observe(this.panel);
+        this._resizeObserver.observe(panel as Element);
 
         window.addEventListener('resize', () => {
             this.fitActiveTerminal();
         });
     }
 
-    startResizeDrag(event) {
-        if (!this.panel || !this.visible) {
+    startResizeDrag(event: PointerEvent) {
+        if (!this.panel || !this.visible || !this.resizer) {
             return;
         }
 
+        const resizer = this.resizer;
+        const panelRect = this.panel.getBoundingClientRect();
+
         this._dragState = {
             startY: event.clientY,
-            startHeight: this.panel.getBoundingClientRect().height
+            startHeight: panelRect.height
         };
 
-        this.resizer.classList.add('dragging');
-        this.resizer.setPointerCapture(event.pointerId);
+        resizer.classList.add('dragging');
+        resizer.setPointerCapture(event.pointerId);
 
-        const onMove = (moveEvent) => {
+        const onMove = (moveEvent: PointerEvent) => {
             if (!this._dragState) {
                 return;
             }
@@ -135,27 +197,28 @@ class IntegratedTerminalPanel {
 
         const stop = () => {
             this._dragState = null;
-            this.resizer.classList.remove('dragging');
-            this.resizer.removeEventListener('pointermove', onMove);
-            this.resizer.removeEventListener('pointerup', stop);
-            this.resizer.removeEventListener('pointercancel', stop);
+            resizer.classList.remove('dragging');
+            resizer.removeEventListener('pointermove', onMove);
+            resizer.removeEventListener('pointerup', stop);
+            resizer.removeEventListener('pointercancel', stop);
         };
 
-        this.resizer.addEventListener('pointermove', onMove);
-        this.resizer.addEventListener('pointerup', stop);
-        this.resizer.addEventListener('pointercancel', stop);
+        resizer.addEventListener('pointermove', onMove);
+        resizer.addEventListener('pointerup', stop);
+        resizer.addEventListener('pointercancel', stop);
     }
 
-    setPanelHeight(height) {
-        if (!this.panel) {
+    setPanelHeight(height: number) {
+        const panel = this.panel;
+        if (!panel) {
             return;
         }
         const viewportHeight = window.innerHeight || 900;
         const minHeight = 160;
         const maxHeight = Math.max(minHeight + 40, Math.floor(viewportHeight * 0.72));
-        const next = Math.max(minHeight, Math.min(maxHeight, Math.round(Number(height) || this.panelHeight)));
+        const next = Math.max(minHeight, Math.min(maxHeight, Math.round(height || this.panelHeight)));
         this.panelHeight = next;
-        this.panel.style.height = `${next}px`;
+        panel.style.height = `${next}px`;
     }
 
     async refreshFeatureStatus() {
@@ -176,7 +239,7 @@ class IntegratedTerminalPanel {
             this.status = {
                 available: false,
                 reason: window.i18n ? window.i18n.t('panel.terminalStatusFailed') : '获取终端状态失败',
-                detail: error?.message || String(error)
+                detail: (error as { message?: string })?.message || String(error)
             };
         }
 
@@ -188,7 +251,7 @@ class IntegratedTerminalPanel {
         // Status line intentionally removed from UI.
     }
 
-    async open(options = {}) {
+    async open(options: { forceCreate?: boolean; createIfNone?: boolean } = {}) {
         await this.init();
         await this.refreshFeatureStatus();
 
@@ -211,7 +274,7 @@ class IntegratedTerminalPanel {
         return this.activeId || null;
     }
 
-    setVisible(visible) {
+    setVisible(visible: boolean) {
         this.visible = !!visible;
         if (!this.panel) {
             return;
@@ -237,7 +300,7 @@ class IntegratedTerminalPanel {
         return { fontFamily: this.buildTerminalFontFamily(editorFont), fontSize };
     }
 
-    normalizeFontFamilyList(value) {
+    normalizeFontFamilyList(value: unknown): string[] {
         if (typeof value !== 'string') {
             return [];
         }
@@ -247,9 +310,9 @@ class IntegratedTerminalPanel {
             .filter(Boolean);
     }
 
-    buildTerminalFontFamily(baseFont) {
-        const families = [];
-        const pushFamily = (name) => {
+    buildTerminalFontFamily(baseFont: string) {
+        const families: string[] = [];
+        const pushFamily = (name: string) => {
             const normalized = String(name || '').replace(/^["']|["']$/g, '').trim();
             if (!normalized) {
                 return;
@@ -337,7 +400,7 @@ class IntegratedTerminalPanel {
         this.applyTerminalFontSettings();
     }
 
-    async createTerminal(options = {}) {
+    async createTerminal(options: { cwd?: string } = {}) {
         if (!this.status.available) {
             this.renderEmptyState();
             return;
@@ -384,19 +447,25 @@ class IntegratedTerminalPanel {
         const tab = document.createElement('button');
         tab.type = 'button';
         tab.className = 'integrated-terminal-tab pending';
-        tab.dataset.terminalId = tabId;
+        (tab.dataset).terminalId = tabId;
         tab.innerHTML = `<span class="terminal-tab-label">终端 ${this.counter}</span><span class="terminal-tab-close" aria-label="关闭终端">×</span>`;
 
         const pane = document.createElement('div');
         pane.className = 'integrated-terminal-pane';
-        pane.dataset.terminalId = tabId;
+        (pane.dataset).terminalId = tabId;
 
         const mount = document.createElement('div');
         mount.className = 'integrated-terminal-mount';
-        pane.appendChild(mount);
+        pane.appendChild(mount as Node);
 
-        this.tabs.appendChild(tab);
-        this.body.appendChild(pane);
+        const tabsEl = this.tabs;
+        const bodyEl = this.body;
+        if (tabsEl) {
+            tabsEl.appendChild(tab as Node);
+        }
+        if (bodyEl) {
+            bodyEl.appendChild(pane as Node);
+        }
 
         const fontOptions = this.resolveTerminalFontOptions();
 
@@ -424,7 +493,7 @@ class IntegratedTerminalPanel {
         } catch (_) { }
         fitAddon.fit();
 
-        const provisionalSession = {
+        const provisionalSession: TerminalSession = {
             terminalId: tabId,
             tab,
             pane,
@@ -449,11 +518,11 @@ class IntegratedTerminalPanel {
             cwd: options.cwd || await this.getPreferredCwd()
         };
 
-        let created;
+        let created: { ok?: boolean; terminalId?: string; error?: string; cwd?: string; shell?: string } | undefined;
         try {
-            created = await window.electronAPI.createTerminal(createPayload);
+            created = await window.electronAPI.createTerminal(createPayload) as { ok?: boolean; terminalId?: string; error?: string; cwd?: string; shell?: string } | undefined;
         } catch (error) {
-            terminal.writeln('\r\n[Error] 创建终端失败: ' + (error?.message || String(error)));
+            terminal.writeln('\r\n[Error] 创建终端失败: ' + ((error as { message?: string })?.message || String(error)));
             tab.classList.remove('pending');
             this.renderEmptyState();
             return;
@@ -471,14 +540,14 @@ class IntegratedTerminalPanel {
         provisionalSession.cwd = created.cwd || null;
         provisionalSession.shell = created.shell || null;
 
-        const labelNode = tab.querySelector('.terminal-tab-label');
+        const labelNode = tab.querySelector?.('.terminal-tab-label');
         if (labelNode) {
             labelNode.textContent = `终端 ${this.sessions.size}`;
         }
 
         tab.classList.remove('pending');
-        tab.dataset.terminalId = remoteId;
-        pane.dataset.terminalId = remoteId;
+        (tab.dataset).terminalId = remoteId;
+        (pane.dataset).terminalId = remoteId;
 
         this.sessions.delete(tabId);
         this.sessions.set(remoteId, provisionalSession);
@@ -514,12 +583,12 @@ class IntegratedTerminalPanel {
         return remoteId;
     }
 
-    shieldTerminalKeyEvents(mountNode, sessionRef = null) {
+    shieldTerminalKeyEvents(mountNode: HTMLElement, sessionRef: TerminalSession | null = null) {
         if (!mountNode || mountNode._terminalKeyShielded) {
             return;
         }
 
-        const sendInput = async (text) => {
+        const sendInput = async (text: string) => {
             const session = sessionRef;
             const remoteId = session?.remoteId;
             if (!remoteId || !text) {
@@ -541,7 +610,7 @@ class IntegratedTerminalPanel {
             }
         };
 
-        mountNode.addEventListener('keydown', (event) => {
+        mountNode.addEventListener('keydown', (event: KeyboardEvent) => {
             const key = String(event?.key || '').toLowerCase();
             const ctrl = !!event.ctrlKey;
             const meta = !!event.metaKey;
@@ -601,7 +670,7 @@ class IntegratedTerminalPanel {
             // Let xterm handle all other keys (e.g. Backspace/Delete/Ctrl combinations).
         }, true);
 
-        mountNode.addEventListener('wheel', (event) => {
+        mountNode.addEventListener('wheel', (event: WheelEvent) => {
             event.preventDefault();
             event.stopPropagation();
 
@@ -622,7 +691,7 @@ class IntegratedTerminalPanel {
         mountNode._terminalKeyShielded = true;
     }
 
-    async initializeSessionEncodingIfNeeded(session) {
+    async initializeSessionEncodingIfNeeded(session: TerminalSession) {
         const terminalId = session?.remoteId;
         if (!terminalId || !window.electronAPI?.getPlatform || !window.electronAPI?.writeTerminal) {
             return;
@@ -671,7 +740,7 @@ class IntegratedTerminalPanel {
         return cmd || '';
     }
 
-    setupTerminalLinkProvider(terminal) {
+    setupTerminalLinkProvider(terminal: XTermTerminal) {
         if (!terminal || typeof terminal.registerLinkProvider !== 'function') {
             return;
         }
@@ -692,7 +761,7 @@ class IntegratedTerminalPanel {
                     return;
                 }
 
-                const links = [];
+                const links: ILink[] = [];
                 for (const match of lineText.matchAll(urlPattern)) {
                     const rawText = String(match[0] || '').replace(/[).,!?;:]+$/, '');
                     if (!rawText) {
@@ -709,7 +778,7 @@ class IntegratedTerminalPanel {
                     links.push({
                         text: rawText,
                         range,
-                        activate: (event, text) => {
+                        activate: (event: MouseEvent, text: string) => {
                             if (!(event?.ctrlKey || event?.metaKey)) {
                                 return;
                             }
@@ -726,15 +795,15 @@ class IntegratedTerminalPanel {
         });
     }
 
-    resolveTerminalLinkRange(line, startIndex, endIndex, bufferLineNumber) {
+    resolveTerminalLinkRange(line: IBufferLine, startIndex: number, endIndex: number, bufferLineNumber: number) {
         if (!line || typeof line.getCell !== 'function' || startIndex < 0 || endIndex <= startIndex) {
             return null;
         }
 
         let textOffset = 0;
         let columnOffset = 0;
-        let startColumn = null;
-        let endColumn = null;
+        let startColumn: number | null = null;
+        let endColumn: number | null = null;
         const lineLength = Number(line.length) || 0;
 
         for (let cellIndex = 0; cellIndex < lineLength; cellIndex++) {
@@ -778,7 +847,7 @@ class IntegratedTerminalPanel {
         };
     }
 
-    normalizeTerminalUrl(text) {
+    normalizeTerminalUrl(text: unknown): string {
         const value = String(text || '').trim();
         if (!value) {
             return '';
@@ -810,7 +879,7 @@ class IntegratedTerminalPanel {
         }
     }
 
-    async openExternalUrl(url) {
+    async openExternalUrl(url: string) {
         const targetUrl = String(url || '').trim();
         if (!targetUrl) {
             return;
@@ -828,7 +897,7 @@ class IntegratedTerminalPanel {
         }
     }
 
-    setupTerminalClipboardShortcuts(terminal, sessionRef) {
+    setupTerminalClipboardShortcuts(terminal: XTermTerminal, sessionRef: TerminalSession | null) {
         if (!terminal || typeof terminal.attachCustomKeyEventHandler !== 'function') {
             return;
         }
@@ -870,7 +939,7 @@ class IntegratedTerminalPanel {
         });
     }
 
-    async copyTextToClipboard(text) {
+    async copyTextToClipboard(text: unknown) {
         const value = String(text || '');
         if (!value) {
             return;
@@ -882,13 +951,13 @@ class IntegratedTerminalPanel {
 
         try {
             const result = await window.electronAPI?.clipboardWriteText?.(value);
-            if (result?.success) {
+            if ((result as { success?: boolean })?.success) {
                 return;
             }
         } catch (_) { }
     }
 
-    async pasteClipboardToTerminal(terminalId) {
+    async pasteClipboardToTerminal(terminalId: string) {
         let text = '';
         try {
             text = await navigator.clipboard.readText();
@@ -897,7 +966,8 @@ class IntegratedTerminalPanel {
         if (!text) {
             try {
                 const result = await window.electronAPI?.clipboardReadText?.();
-                text = result?.success ? String(result.text || '') : '';
+                const clipboardResult = result as { success?: boolean; text?: string } | undefined;
+                text = clipboardResult?.success ? String(clipboardResult.text || '') : '';
             } catch (_) { }
         }
 
@@ -920,7 +990,7 @@ class IntegratedTerminalPanel {
         } catch (_) { }
     }
 
-    quoteExecutableForShell(executablePath, platform) {
+    quoteExecutableForShell(executablePath: string, platform: string): string {
         const text = String(executablePath || '');
         if (platform === 'windows') {
             return `"${text.replace(/"/g, '""')}"`;
@@ -928,7 +998,7 @@ class IntegratedTerminalPanel {
         return `'${text.replace(/'/g, `'\\''`)}'`;
     }
 
-    buildRunCommandForShell(executablePath, shellPath, platform) {
+    buildRunCommandForShell(executablePath: string, shellPath: string, platform: string): string {
         const shell = String(shellPath || '').toLowerCase();
         const quoted = this.quoteExecutableForShell(executablePath, platform);
         if (platform === 'windows' && shell.includes('powershell')) {
@@ -940,7 +1010,7 @@ class IntegratedTerminalPanel {
         return `${quoted}\r`;
     }
 
-    async runExecutableInNewTerminal(executablePath, options = {}) {
+    async runExecutableInNewTerminal(executablePath: string, options: { workingDirectory?: string } = {}) {
         if (!executablePath) {
             throw new Error(window.i18n ? window.i18n.t('panel.terminalExePathEmpty') : '可执行文件路径为空');
         }
@@ -973,14 +1043,14 @@ class IntegratedTerminalPanel {
         return terminalId;
     }
 
-    bindTabEvents(terminalId) {
+    bindTabEvents(terminalId: string) {
         const session = this.sessions.get(terminalId);
         if (!session) {
             return;
         }
 
-        session.tab.addEventListener('click', (event) => {
-            const closeBtn = event.target.closest('.terminal-tab-close');
+        session.tab.addEventListener('click', (event: MouseEvent) => {
+            const closeBtn = (event.target as Element).closest('.terminal-tab-close');
             if (closeBtn) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -991,7 +1061,7 @@ class IntegratedTerminalPanel {
         });
     }
 
-    activateTerminal(terminalId) {
+    activateTerminal(terminalId: string) {
         this.activeId = terminalId;
 
         for (const [id, session] of this.sessions.entries()) {
@@ -1004,7 +1074,7 @@ class IntegratedTerminalPanel {
         this.focusTerminal(terminalId);
     }
 
-    focusTerminal(terminalId) {
+    focusTerminal(terminalId: string): boolean {
         const session = this.sessions.get(terminalId);
         if (!session || !session.terminal) {
             return false;
@@ -1017,7 +1087,7 @@ class IntegratedTerminalPanel {
         }
     }
 
-    echoBridgedInput(session, data) {
+    echoBridgedInput(session: TerminalSession, data: unknown) {
         if (!session || !session.terminal || typeof data !== 'string' || !data) {
             return;
         }
@@ -1048,9 +1118,9 @@ class IntegratedTerminalPanel {
         }
     }
 
-    handleTerminalData(payload) {
-        const terminalId = payload?.terminalId;
-        const data = payload?.data;
+    handleTerminalData(payload: unknown) {
+        const terminalId = (payload as { terminalId?: string } | null | undefined)?.terminalId;
+        const data = (payload as { data?: unknown } | null | undefined)?.data;
         if (!terminalId || typeof data !== 'string') {
             return;
         }
@@ -1067,7 +1137,7 @@ class IntegratedTerminalPanel {
         session.terminal.write(data);
     }
 
-    setInputBridge(terminalId, bridgeHandler) {
+    setInputBridge(terminalId: string, bridgeHandler: ((text: string) => void) | null | undefined): boolean {
         const session = this.sessions.get(terminalId);
         if (!session) {
             return false;
@@ -1076,11 +1146,11 @@ class IntegratedTerminalPanel {
         return true;
     }
 
-    clearInputBridge(terminalId) {
+    clearInputBridge(terminalId: string): boolean {
         return this.setInputBridge(terminalId, null);
     }
 
-    setRemoteOutputMuted(terminalId, muted) {
+    setRemoteOutputMuted(terminalId: string, muted: unknown): boolean {
         const session = this.sessions.get(terminalId);
         if (!session) {
             return false;
@@ -1089,7 +1159,7 @@ class IntegratedTerminalPanel {
         return true;
     }
 
-    writeTerminalOutput(terminalId, data) {
+    writeTerminalOutput(terminalId: string, data: unknown): boolean {
         const session = this.sessions.get(terminalId);
         if (!session) {
             return false;
@@ -1102,8 +1172,8 @@ class IntegratedTerminalPanel {
         }
     }
 
-    handleTerminalExit(payload) {
-        const terminalId = payload?.terminalId;
+    handleTerminalExit(payload: unknown) {
+        const terminalId = (payload as { terminalId?: string } | null | undefined)?.terminalId;
         if (!terminalId) {
             return;
         }
@@ -1113,8 +1183,8 @@ class IntegratedTerminalPanel {
             return;
         }
 
-        const code = payload?.exitCode;
-        const signal = payload?.signal;
+        const code = (payload as { exitCode?: number } | null | undefined)?.exitCode;
+        const signal = (payload as { signal?: unknown } | null | undefined)?.signal;
         const suffix = Number.isFinite(code)
             ? `退出码 ${code}`
             : (signal ? `信号 ${signal}` : '已退出');
@@ -1122,7 +1192,7 @@ class IntegratedTerminalPanel {
         session.tab.classList.add('exited');
     }
 
-    async closeTerminal(terminalId) {
+    async closeTerminal(terminalId: string) {
         const session = this.sessions.get(terminalId);
         if (!session) {
             return;
@@ -1201,7 +1271,7 @@ class IntegratedTerminalPanel {
         this.fitTerminal(this.activeId);
     }
 
-    fitTerminal(terminalId) {
+    fitTerminal(terminalId: string) {
         const session = this.sessions.get(terminalId);
         if (!session || !this.visible) {
             return;
@@ -1226,9 +1296,9 @@ class IntegratedTerminalPanel {
 
         // With no active local file, open the terminal in the selected workspace
         // instead of falling back to the application's temporary directory.
-        const workspacePath = window.sidebarManager?.panels?.files?.workspacePath;
+        const workspacePath = (window.sidebarManager?.panels?.files as { workspacePath?: string } | undefined)?.workspacePath;
         return typeof workspacePath === 'string' && workspacePath.trim() ? workspacePath : undefined;
     }
 }
 
-window.IntegratedTerminalPanel = IntegratedTerminalPanel;
+window.IntegratedTerminalPanel = IntegratedTerminalPanel as Window['IntegratedTerminalPanel'];
