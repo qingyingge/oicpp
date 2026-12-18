@@ -1,4 +1,6 @@
-class DialogManager {
+export default class DialogManager {
+    currentDialog: { resolve: (value: unknown) => void; reject: (reason?: unknown) => void } | null;
+    _keydownHandler: ((e: KeyboardEvent) => void) | null;
     constructor() {
         this.currentDialog = null;
         this._keydownHandler = null;
@@ -10,19 +12,19 @@ class DialogManager {
         overlay.className = 'dialog-overlay';
         overlay.id = 'dialog-overlay';
         overlay.style.display = 'none';
-        overlay.dataset.closeOnBackdrop = '0';
+        if (overlay.dataset) overlay.dataset.closeOnBackdrop = '0';
 
         const dialog = document.createElement('div');
         dialog.className = 'dialog-container';
         dialog.id = 'dialog-container';
 
-        overlay.appendChild(dialog);
-        document.body.appendChild(overlay);
+        overlay.appendChild(dialog as Node);
+        document.body.appendChild(overlay as Node);
 
         overlay.addEventListener('click', (e) => {
             try {
                 if (e.target !== overlay) return;
-                if (overlay.dataset.closeOnBackdrop !== '1') return;
+                if (overlay.dataset?.closeOnBackdrop !== '1') return;
                 this.hideDialog();
             } catch (_) {
             }
@@ -30,10 +32,10 @@ class DialogManager {
     }
 
     resetDialogState() {
-        const overlay = document.getElementById('dialog-overlay');
-        const container = document.getElementById('dialog-container');
+        const overlay = document.getElementById('dialog-overlay') as HTMLElement;
+        const container = document.getElementById('dialog-container') as HTMLElement;
         if (overlay) {
-            overlay.dataset.closeOnBackdrop = '0';
+            if (overlay.dataset) overlay.dataset.closeOnBackdrop = '0';
         }
         if (container) {
             container.classList.remove('newyear-container');
@@ -46,7 +48,7 @@ class DialogManager {
                 document.removeEventListener('keydown', this._keydownHandler, true);
                 this._keydownHandler = null;
             }
-            this._keydownHandler = (e) => {
+            this._keydownHandler = (e: KeyboardEvent) => {
                 try {
                     if (e.key === 'Escape') {
                         e.preventDefault();
@@ -60,12 +62,11 @@ class DialogManager {
         }
     }
 
-    showInputDialog(title, defaultValue = '', placeholder = '', options = {}) {
+    showInputDialog(title: string, defaultValue = '', placeholder = '', options: { selectStart?: number; selectEnd?: number } = {}): Promise<string | boolean | null> {
         return new Promise((resolve, reject) => {
             this.resetDialogState();
-            const overlay = document.getElementById('dialog-overlay');
-            const container = document.getElementById('dialog-container');
-
+            const overlay = document.getElementById('dialog-overlay') as HTMLElement;
+            const container = document.getElementById('dialog-container') as HTMLElement;
             const safeTitle = this.escapeHtml(String(title ?? ''));
             const safePlaceholder = this.escapeAttribute(String(placeholder ?? ''));
 
@@ -85,7 +86,7 @@ class DialogManager {
 
             overlay.style.display = 'flex';
 
-            const input = document.getElementById('dialog-input');
+            const input = document.getElementById('dialog-input') as HTMLInputElement;
             if (input) {
                 input.value = String(defaultValue ?? '');
             }
@@ -93,8 +94,8 @@ class DialogManager {
             setTimeout(() => {
                 if (input) {
                     input.focus();
-                    const start = Number.isFinite(options.selectStart) ? options.selectStart : null;
-                    const end = Number.isFinite(options.selectEnd) ? options.selectEnd : null;
+                    const start = typeof options.selectStart === 'number' && Number.isFinite(options.selectStart) ? options.selectStart : null;
+                    const end = typeof options.selectEnd === 'number' && Number.isFinite(options.selectEnd) ? options.selectEnd : null;
                     if (start !== null && end !== null && end >= start) {
                         input.setSelectionRange(start, end);
                     } else {
@@ -122,18 +123,17 @@ class DialogManager {
             });
 
             this.currentDialog = {
-                resolve: resolve,
+                resolve: resolve as (value: unknown) => void,
                 reject: reject
             };
         });
     }
 
-    showConfirmDialog(title, message) {
+    showConfirmDialog(title: string, message: string) {
         return new Promise((resolve, reject) => {
             this.resetDialogState();
-            const overlay = document.getElementById('dialog-overlay');
-            const container = document.getElementById('dialog-container');
-
+            const overlay = document.getElementById('dialog-overlay') as HTMLElement;
+            const container = document.getElementById('dialog-container') as HTMLElement;
             container.innerHTML = `
                 <div class="dialog-header">
                     <h3>${this.escapeHtml(String(title ?? ''))}</h3>
@@ -151,18 +151,17 @@ class DialogManager {
             overlay.style.display = 'flex';
 
             this.currentDialog = {
-                resolve: resolve,
+                resolve: resolve as (value: unknown) => void,
                 reject: reject
             };
         });
     }
 
-    showActionDialog(title, message, actions = []) {
+    showActionDialog(title: string, message: string, actions: { id: string; label: string; className?: string }[] = []) {
         return new Promise((resolve, reject) => {
             this.resetDialogState();
-            const overlay = document.getElementById('dialog-overlay');
-            const container = document.getElementById('dialog-container');
-
+            const overlay = document.getElementById('dialog-overlay') as HTMLElement;
+            const container = document.getElementById('dialog-container') as HTMLElement;
             const buttonsHtml = (actions || []).map((action) => {
                 const safeId = this.escapeHtml(String(action.id ?? ''));
                 const safeLabel = this.escapeHtml(String(action.label ?? ''));
@@ -186,7 +185,7 @@ class DialogManager {
             overlay.style.display = 'flex';
 
             this.currentDialog = {
-                resolve: resolve,
+                resolve: resolve as (value: unknown) => void,
                 reject: reject
             };
         });
@@ -196,8 +195,8 @@ class DialogManager {
         return new Promise((resolve) => {
             this.resetDialogState();
 
-            const overlay = document.getElementById('dialog-overlay');
-            const container = document.getElementById('dialog-container');
+            const overlay = document.getElementById('dialog-overlay') as HTMLElement;
+            const container = document.getElementById('dialog-container') as HTMLElement;
             if (!overlay || !container) {
                 resolve(false);
                 return;
@@ -206,7 +205,7 @@ class DialogManager {
             const isTestDate = (now instanceof Date) && (now.getMonth() === 11) && (now.getDate() === 21);
             const displayYear = isTestDate ? (now.getFullYear() + 1) : now.getFullYear();
 
-            overlay.dataset.closeOnBackdrop = '1';
+            if (overlay.dataset) overlay.dataset.closeOnBackdrop = '1';
             container.classList.add('newyear-container');
 
             const safeYear = this.escapeHtml(String(displayYear));
@@ -234,14 +233,14 @@ class DialogManager {
             `;
 
             if (window.uiIcons && typeof window.uiIcons.hydrate === 'function') {
-                window.uiIcons.hydrate(container);
+                window.uiIcons.hydrate(container as HTMLElement);
             }
 
             overlay.style.display = 'flex';
             this.attachEscapeToClose();
 
             this.currentDialog = {
-                resolve: resolve,
+                resolve: resolve as (value: unknown) => void,
                 reject: () => {}
             };
         });
@@ -251,8 +250,8 @@ class DialogManager {
         return new Promise((resolve) => {
             this.resetDialogState();
 
-            const overlay = document.getElementById('dialog-overlay');
-            const container = document.getElementById('dialog-container');
+            const overlay = document.getElementById('dialog-overlay') as HTMLElement;
+            const container = document.getElementById('dialog-container') as HTMLElement;
             if (!overlay || !container) {
                 resolve(false);
                 return;
@@ -261,7 +260,7 @@ class DialogManager {
             const displayYear = (now instanceof Date) ? now.getFullYear() : new Date().getFullYear();
             const safeYear = this.escapeHtml(String(displayYear));
 
-            overlay.dataset.closeOnBackdrop = '1';
+            if (overlay.dataset) overlay.dataset.closeOnBackdrop = '1';
             container.classList.add('newyear-container');
 
             container.innerHTML = `
@@ -288,14 +287,14 @@ class DialogManager {
             `;
 
             if (window.uiIcons && typeof window.uiIcons.hydrate === 'function') {
-                window.uiIcons.hydrate(container);
+                window.uiIcons.hydrate(container as HTMLElement);
             }
 
             overlay.style.display = 'flex';
             this.attachEscapeToClose();
 
             this.currentDialog = {
-                resolve: resolve,
+                resolve: resolve as (value: unknown) => void,
                 reject: () => {}
             };
         });
@@ -304,7 +303,7 @@ class DialogManager {
     confirmDialog() {
         if (!this.currentDialog) return;
 
-        const input = document.getElementById('dialog-input');
+        const input = document.getElementById('dialog-input') as HTMLInputElement;
         const result = input ? input.value : true;
 
         this.currentDialog.resolve(result);
@@ -318,14 +317,14 @@ class DialogManager {
         this.hideDialog();
     }
 
-    actionDialog(actionId) {
+    actionDialog(actionId: string) {
         if (!this.currentDialog) return;
         this.currentDialog.resolve(actionId);
         this.hideDialog();
     }
 
     hideDialog() {
-        const overlay = document.getElementById('dialog-overlay');
+        const overlay = document.getElementById('dialog-overlay') as HTMLElement;
         const pending = this.currentDialog;
         this.currentDialog = null;
         try {
@@ -334,7 +333,9 @@ class DialogManager {
             }
         } catch (_) {
         }
-        overlay.style.display = 'none';
+        if (overlay) {
+            overlay.style.display = 'none';
+        }
         this.resetDialogState();
         try {
             if (this._keydownHandler) {
@@ -371,33 +372,33 @@ class DialogManager {
         );
     }
 
-    escapeAttribute(text) {
-        return this.escapeHtml(String(text ?? ''))
+    escapeAttribute(text: unknown) {
+        return (this.escapeHtml as (s: string) => string)(String((text as string | null | undefined) ?? ''))
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
     }
 
     // 对消息做 HTML 转义，但允许调用方使用 \n 换行（以及历史遗留的 <br>）。
-    formatMessage(message) {
-        return this.escapeHtml(String(message ?? ''))
+    formatMessage(message: unknown) {
+        return (this.escapeHtml as (s: string) => string)(String((message as string | null | undefined) ?? ''))
             .replace(/&lt;br\s*\/?&gt;/gi, '<br>')
             .replace(/\r?\n/g, '<br>');
     }
 
-    showError(message) {
+    showError(message: string) {
         this.resetDialogState();
         try { logError('[DialogShowError]', { message: String(message) }); } catch (_) { }
         try { logWarn('[DialogShowErrorSuppressed]', String(message)); } catch (_) { }
     }
 
-    escapeHtml(text) {
+    escapeHtml(text: string) {
         const div = document.createElement('div');
         div.textContent = text;
         return div.innerHTML;
     }
 }
 
-let dialogManager;
+let dialogManager: DialogManager;
 document.addEventListener('DOMContentLoaded', () => {
     dialogManager = new DialogManager();
     if (typeof window !== 'undefined') {

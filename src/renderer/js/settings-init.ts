@@ -4,9 +4,10 @@
         try {
             await new Promise(resolve => setTimeout(resolve, 100));
 
+            const i18n = window.i18n as { init: () => Promise<void>; t: (key: string, params?: Record<string, unknown>) => string; _applyToDOM?: () => void; };
             // Initialize i18n for settings pages
-            if (window.i18n && typeof window.i18n.init === 'function') {
-                await window.i18n.init();
+            if (i18n && typeof i18n.init === 'function') {
+                await i18n.init();
             }
 
             if (window.electronAPI && window.electronAPI.getAllSettings) {
@@ -18,22 +19,22 @@
                 if (window.electronIPC && window.electronIPC.on) {
                     window.electronIPC.on('settings-changed', (event, settingsType, newSettings) => {
                         logInfo('收到设置变化通知:', newSettings);
-                        applySettingsToUI(newSettings);
+                        applySettingsToUI(newSettings as Record<string, unknown>);
                     });
 
                     window.electronIPC.on('settings-loaded', (event, allSettings) => {
                         logInfo('收到设置加载完成通知:', allSettings);
-                        applySettingsToUI(allSettings);
+                        applySettingsToUI(allSettings as Record<string, unknown>);
                     });
 
                     window.electronIPC.on('settings-reset', (event, allSettings) => {
                         logInfo('收到设置重置通知:', allSettings);
-                        applySettingsToUI(allSettings);
+                        applySettingsToUI(allSettings as Record<string, unknown>);
                     });
 
                     window.electronIPC.on('settings-imported', (event, allSettings) => {
                         logInfo('收到设置导入通知:', allSettings);
-                        applySettingsToUI(allSettings);
+                        applySettingsToUI(allSettings as Record<string, unknown>);
                     });
                 }
             }
@@ -42,13 +43,13 @@
         }
     });
 
-    function applySettingsToUI(settings) {
+    function applySettingsToUI(settings: Record<string, unknown>) {
         if (!settings) return;
 
         if (settings.theme) {
             logInfo('应用主题到设置页面:', settings.theme);
-            document.body.setAttribute('data-theme', settings.theme);
-            document.documentElement.setAttribute('data-theme', settings.theme);
+            document.body.setAttribute('data-theme', settings.theme as string);
+            document.documentElement.setAttribute('data-theme', settings.theme as string);
             const normalizedTheme = String(settings.theme || '').toLowerCase();
             const tone = normalizedTheme.includes('light') ? 'light' : 'dark';
             document.body.setAttribute('data-editor-theme', tone);
@@ -65,10 +66,10 @@
         }
 
         if (settings.language) {
-            if (window.i18n && typeof window.i18n.t === 'function') {
+            if (i18n && typeof i18n.t === 'function') {
                 // Re-apply translations to DOM elements with data-i18n attributes
-                if (typeof window.i18n._applyToDOM === 'function') {
-                    window.i18n._applyToDOM();
+                if (typeof i18n._applyToDOM === 'function') {
+                    i18n._applyToDOM();
                 }
             }
         }
@@ -78,7 +79,7 @@
             const fontSize = settings.fontSize || 14;
 
             if (window.fontDetector && settings.font) {
-                const validatedFont = window.fontDetector.validateFont(settings.font);
+                const validatedFont = window.fontDetector.validateFont(settings.font as string);
                 if (validatedFont !== settings.font) {
                     fontFamily = validatedFont;
                     if (window.electronAPI && window.electronAPI.updateSettings) {
@@ -91,23 +92,24 @@
 
             const editorElements = document.querySelectorAll('.monaco-editor, .monaco-editor-container');
             editorElements.forEach(element => {
-                if (settings.font) element.style.fontFamily = fontFamily;
-                if (settings.fontSize) element.style.fontSize = fontSize + 'px';
+                const el = element as HTMLElement;
+                if (settings.font && el.style) el.style.fontFamily = String(fontFamily);
+                if (settings.fontSize && el.style) el.style.fontSize = String(fontSize) + 'px';
             });
 
             const breadcrumbEls = document.querySelectorAll('.folder-picker-breadcrumb');
             breadcrumbEls.forEach(el => {
-                if (settings.fontSize) el.style.fontSize = fontSize + 'px';
-                if (settings.font) el.style.fontFamily = fontFamily;
+                if (settings.fontSize && el.style) el.style.fontSize = String(fontSize) + 'px';
+                if (settings.font && el.style) el.style.fontFamily = String(fontFamily);
             });
 
-            document.documentElement.style.setProperty('--editor-font-family', fontFamily);
-            document.documentElement.style.setProperty('--editor-font-size', fontSize + 'px');
+            document.documentElement.style.setProperty('--editor-font-family', String(fontFamily));
+            document.documentElement.style.setProperty('--editor-font-size', String(fontSize) + 'px');
         }
 
         if (settings.backgroundImage !== undefined) {
             if (settings.backgroundImage) {
-                let bgPath = settings.backgroundImage.replace(/\\/g, '/');
+                let bgPath = (settings.backgroundImage as string).replace(/\\/g, '/');
                 if (!bgPath.startsWith('http') && !bgPath.startsWith('file://')) {
                     if (bgPath.startsWith('/')) {
                         bgPath = 'file://' + bgPath;
@@ -126,7 +128,7 @@
                 if (!styleEl) {
                     styleEl = document.createElement('style');
                     styleEl.id = 'custom-bg-style';
-                    document.head.appendChild(styleEl);
+                    document.head.appendChild(styleEl as Node);
                 }
                 styleEl.textContent = `
                     body.has-custom-bg .main-container,
@@ -240,7 +242,7 @@
     window.updateSettings = async function (newSettings) {
         try {
             if (window.electronAPI && window.electronAPI.updateSettings) {
-                const result = await window.electronAPI.updateSettings(newSettings);
+                const result = await window.electronAPI.updateSettings(newSettings) as { success?: boolean; error?: string };
                 if (result.success) {
                     logInfo('设置更新成功');
                     return true;
