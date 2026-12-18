@@ -1,6 +1,27 @@
 class CompilerManager {
-    t(key, params, fallback) {
-        return window.i18n?.t?.(key, params) || fallback || key;
+    settings: { compilerPath: string; compilerArgs: string; runMode: string; workingDirectory: string };
+    isCompiling: boolean;
+    isRunning: boolean;
+    compileOutput: HTMLElement | null;
+    shouldRunAfterCompile: boolean;
+    isCloudCompiling: boolean;
+    cloudCompileTaskId: string | null;
+    cloudCompilePollTimer: ReturnType<typeof setTimeout> | null;
+    cloudCompileAbortController: AbortController | null;
+    cloudProgressLine: HTMLElement | null;
+    cloudQueueLastCount: number | null;
+    cloudCompileStartTime: number | null;
+    cloudCompileRunId: number;
+    analysisList: HTMLElement | null;
+    analysisEmptyState: HTMLElement | null;
+    activePane: string;
+    analysisHasContent: boolean;
+    tabButtons: HTMLElement[];
+    analysisHint: HTMLElement | null;
+    analysisAvailable: boolean;
+
+    t(key: string, params?: Record<string, unknown> | null, fallback?: string): string {
+        return window.i18n?.t?.(key, params as Record<string, unknown> | undefined) || fallback || key;
     }
 
     constructor() {
@@ -47,7 +68,7 @@ class CompilerManager {
     }
 
     createCompileOutputWindow() {
-        let existingWindow = document.querySelector('.compile-output-window');
+        const existingWindow = document.querySelector?.('.compile-output-window');
         if (existingWindow) {
             existingWindow.remove();
         }
@@ -92,62 +113,65 @@ class CompilerManager {
             <div class="compile-output-resizer" data-i18n-title="panel.dragResize" title="拖拽调整高度"></div>
         `;
 
-        const editorContainer = document.querySelector('.editor-container');
+        const output = this.compileOutput;
+        if (!output) return;
+
+        const editorContainer = document.querySelector?.('.editor-container');
         if (editorContainer) {
-            editorContainer.appendChild(this.compileOutput);
+            editorContainer.appendChild(output as Node);
         } else {
-            document.body.appendChild(this.compileOutput);
+            document.body.appendChild(output as Node);
         }
 
-        this.compileOutput.querySelector('.compile-output-clear').addEventListener('click', () => {
+        (output.querySelector('.compile-output-clear') as HTMLElement).addEventListener('click', () => {
             this.clearOutput();
         });
 
-        this.compileOutput.querySelector('.compile-output-close').addEventListener('click', () => {
+        (output.querySelector('.compile-output-close') as HTMLElement).addEventListener('click', () => {
             this.hideOutput();
         });
 
-        this.analysisList = this.compileOutput.querySelector('#compile-analysis-list');
-        this.analysisEmptyState = this.compileOutput.querySelector('#compile-analysis-empty');
-        this.analysisHint = this.compileOutput.querySelector('.compile-output-hint');
-        this.tabButtons = Array.from(this.compileOutput.querySelectorAll('.compile-tab-btn'));
+        this.analysisList = output.querySelector?.('#compile-analysis-list') as HTMLElement;
+        this.analysisEmptyState = output.querySelector?.('#compile-analysis-empty') as HTMLElement;
+        this.analysisHint = output.querySelector?.('.compile-output-hint') as HTMLElement;
+        this.tabButtons = Array.from(output.querySelectorAll('.compile-tab-btn')) as HTMLElement[];
         this.tabButtons.forEach(btn => {
             btn.addEventListener('click', () => {
-                const target = btn.dataset.pane === 'analysis' ? 'analysis' : 'raw';
+                const target = btn.dataset?.pane === 'analysis' ? 'analysis' : 'raw';
                 this.switchOutputPane(target);
             });
         });
 
         try {
             const savedH = localStorage.getItem('oicpp.compileOutput.height');
-            this.setCompileOutputHeight(savedH || 300, Boolean(savedH));
+            this.setCompileOutputHeight(savedH as unknown as number || 300, Boolean(savedH));
         } catch {}
 
-        const resizer = this.compileOutput.querySelector('.compile-output-resizer');
+        const resizer = this.compileOutput?.querySelector?.('.compile-output-resizer');
         if (resizer) {
             let startY = 0;
             let startH = 0;
-            const onMove = (e) => {
-                const dy = (e.touches ? e.touches[0].clientY : e.clientY) - startY;
+            const onMove = (e: MouseEvent | TouchEvent) => {
+                const dy = ((e as TouchEvent).touches ? (e as TouchEvent).touches[0].clientY : (e as MouseEvent).clientY) - startY;
                 this.setCompileOutputHeight(startH - dy);
             };
             const onUp = () => {
-                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mousemove', onMove as (e: MouseEvent) => void);
                 window.removeEventListener('mouseup', onUp);
-                window.removeEventListener('touchmove', onMove);
+                window.removeEventListener('touchmove', onMove as (e: TouchEvent) => void);
                 window.removeEventListener('touchend', onUp);
                 this.persistCompileOutputHeight();
             };
-            const onDown = (e) => {
-                startY = e.touches ? e.touches[0].clientY : e.clientY;
-                startH = this.compileOutput.getBoundingClientRect().height;
-                window.addEventListener('mousemove', onMove);
+            const onDown = (e: MouseEvent | TouchEvent) => {
+                startY = (e as TouchEvent).touches ? (e as TouchEvent).touches[0].clientY : (e as MouseEvent).clientY;
+                startH = output.getBoundingClientRect().height;
+                window.addEventListener('mousemove', onMove as (e: MouseEvent) => void);
                 window.addEventListener('mouseup', onUp);
-                window.addEventListener('touchmove', onMove);
+                window.addEventListener('touchmove', onMove as (e: TouchEvent) => void);
                 window.addEventListener('touchend', onUp);
             };
-            resizer.addEventListener('mousedown', onDown);
-            resizer.addEventListener('touchstart', onDown);
+            resizer.addEventListener('mousedown', onDown as EventListener);
+            resizer.addEventListener('touchstart', onDown as EventListener);
         }
 
         window.addEventListener('resize', () => {
@@ -169,11 +193,11 @@ class CompilerManager {
         };
     }
 
-    setCompileOutputHeight(height, persist = false) {
+    setCompileOutputHeight(height: number, persist = false) {
         if (!this.compileOutput) return;
 
         const { minHeight, maxHeight } = this.getCompileOutputHeightBounds();
-        const requestedHeight = Number.parseFloat(height);
+        const requestedHeight = Number.parseFloat(height as unknown as string);
         const fallbackHeight = Math.min(300, maxHeight);
         const nextHeight = Math.max(
             minHeight,
@@ -220,11 +244,12 @@ class CompilerManager {
 
             ipcRenderer.on('settings-changed', (_event, _settingsType, newSettings) => {
                 logInfo('编译管理器收到设置变化通知:', newSettings);
-                if (newSettings && (newSettings.compilerPath !== undefined || newSettings.compilerArgs !== undefined || newSettings.runMode !== undefined)) {
+                const ns = newSettings as { compilerPath?: string; compilerArgs?: string; runMode?: string };
+                if (ns && (ns.compilerPath !== undefined || ns.compilerArgs !== undefined || ns.runMode !== undefined)) {
                     this.updateSettings({
-                        compilerPath: newSettings.compilerPath !== undefined ? newSettings.compilerPath : this.settings.compilerPath,
-                        compilerArgs: newSettings.compilerArgs !== undefined ? newSettings.compilerArgs : this.settings.compilerArgs,
-                        runMode: newSettings.runMode !== undefined ? newSettings.runMode : this.settings.runMode
+                        compilerPath: ns.compilerPath !== undefined ? ns.compilerPath : this.settings.compilerPath,
+                        compilerArgs: ns.compilerArgs !== undefined ? ns.compilerArgs : this.settings.compilerArgs,
+                        runMode: ns.runMode !== undefined ? ns.runMode : this.settings.runMode
                     });
                     logInfo('编译管理器设置已更新:', this.settings);
                 }
@@ -243,13 +268,14 @@ class CompilerManager {
             if (window.electronAPI && window.electronAPI.getAllSettings) {
                 const allSettings = await window.electronAPI.getAllSettings();
                 if (allSettings) {
-                    const loadedCompilerArgs = allSettings.compilerArgs || (isMacPlatform ? '-std=c++14 -O2' : '-std=c++14 -O2 -static');
+                    const s = allSettings as { compilerPath?: string; compilerArgs?: string; runMode?: string };
+                    const loadedCompilerArgs = s.compilerArgs || (isMacPlatform ? '-std=c++14 -O2' : '-std=c++14 -O2 -static');
                     this.updateSettings({
-                        compilerPath: allSettings.compilerPath || '',
+                        compilerPath: s.compilerPath || '',
                         compilerArgs: isMacPlatform
-                            ? loadedCompilerArgs.replace(/\s-static\b/g, ' ').replace(/\s+/g, ' ').trim()
+                            ? (loadedCompilerArgs as string).replace(/\s-static\b/g, ' ').replace(/\s+/g, ' ').trim()
                             : loadedCompilerArgs,
-                        runMode: isIntegratedOnlyPlatform ? 'integrated-terminal' : (allSettings.runMode || 'popup')
+                        runMode: isIntegratedOnlyPlatform ? 'integrated-terminal' : (s.runMode || 'popup')
                     });
                     logInfo('编译器设置已加载:', this.settings);
                 }
@@ -274,7 +300,7 @@ class CompilerManager {
         }
     }
 
-    updateSettings(newSettings) {
+    updateSettings(newSettings: Record<string, unknown>) {
         this.settings = { ...this.settings, ...newSettings };
     }
 
@@ -307,7 +333,7 @@ class CompilerManager {
             }
 
             let filePath = currentEditor.filePath || (currentEditor.getFilePath && currentEditor.getFilePath());
-            const content = currentEditor.getValue();
+            const content = (currentEditor as { getValue(): string }).getValue();
 
             logInfo('[编译管理器] 获取到的文件路径:', filePath);
             logInfo('[编译管理器] 文件路径类型:', typeof filePath);
@@ -340,7 +366,7 @@ class CompilerManager {
                 compilerArgs = compilerArgs.replace(/\s-static\b/g, ' ').replace(/\s+/g, ' ').trim();
                 this.appendOutput('检测到 macOS 平台，已自动移除不兼容参数 -static\n', 'warning');
             }
-            if (options.forDebug) {
+            if ((options as { forDebug?: boolean }).forDebug) {
                 if (!compilerArgs.includes('-g')) {
                     compilerArgs = compilerArgs + ' -g';
                 }
@@ -381,7 +407,7 @@ class CompilerManager {
                     });
                     this.handleCompileResult(result);
                 } catch (error) {
-                    this.handleCompileError('IPC 调用失败: ' + error.message);
+                    this.handleCompileError('IPC 调用失败: ' + (error as { message: string }).message);
                 }
             } else {
                 this.handleCompileError('Electron 环境不可用');
@@ -389,14 +415,14 @@ class CompilerManager {
 
         } catch (error) {
             logError('编译失败:', error);
-            this.handleCompileError(error.message);
+            this.handleCompileError((error as { message: string }).message);
         } finally {
             this.isCompiling = false;
         }
     }
 
     async cloudCompileCurrentFile() {
-        let runId = null;
+        let runId: number | null = null;
         try {
             if (!this.isWindowsPlatform()) {
                 this.showMessage(this.t('message.cloudCompileWindowsOnly', null, 'Cloud compilation is currently available only on Windows'), 'warning');
@@ -424,7 +450,7 @@ class CompilerManager {
 
             await this.autoSaveCurrentFile();
 
-            const codeContent = currentEditor.getValue() ?? '';
+            const codeContent = (currentEditor as { getValue(): string }).getValue() ?? '';
             const encoder = new TextEncoder();
             const byteLength = encoder.encode(codeContent).length;
 
@@ -462,15 +488,15 @@ class CompilerManager {
             let loginToken = '';
             try {
                 if (window.electronAPI && window.electronAPI.getEncodedToken) {
-                    token = await window.electronAPI.getEncodedToken();
+                    token = await window.electronAPI.getEncodedToken() as string;
                 }
                 if (window.electronAPI && window.electronAPI.getIdeLoginStatus) {
                     const status = await window.electronAPI.getIdeLoginStatus();
-                    loginToken = status?.loginToken || '';
+                    loginToken = (status as { loginToken?: string })?.loginToken || '';
                 }
             } catch (e) { logWarn('获取编码 token 失败:', e); }
 
-            const payload = {
+            const payload: { cpp: string; token: string; login_token?: string } = {
                 cpp: codeContent,
                 token: token || ''
             };
@@ -488,7 +514,7 @@ class CompilerManager {
                 signal: this.cloudCompileAbortController.signal
             });
 
-            let data = null;
+            let data: { code?: number; task_id?: string; msg?: string; queueFrontCnt?: number } | null = null;
             try {
                 data = await response.json();
             } catch (error) {
@@ -540,10 +566,10 @@ class CompilerManager {
             if (runId === null || runId !== this.cloudCompileRunId) {
                 return;
             }
-            if (error?.name === 'AbortError') {
+            if ((error as { name?: string } | null | undefined)?.name === 'AbortError') {
                 this.appendOutput('云编译请求已取消。', 'warning');
             } else {
-                const message = error?.message || '云编译请求失败';
+                const message = (error as { message?: string } | null | undefined)?.message || '云编译请求失败';
                 this.setStatus('云编译失败');
                 this.appendOutput(message, 'error');
                 this.showMessage(message, 'error');
@@ -586,7 +612,7 @@ class CompilerManager {
 
         } catch (error) {
             logError('运行失败:', error);
-            this.showMessage(this.t('message.runFailed', { error: error.message }, `Failed to run: ${error.message}`), 'error');
+            this.showMessage(this.t('message.runFailed', { error: (error as { message: string }).message }, `Failed to run: ${(error as { message: string }).message}`), 'error');
         }
     }
 
@@ -600,7 +626,7 @@ class CompilerManager {
         }
     }
 
-    buildCompileCommand(inputFile, outputFile, customArgs = null) {
+    buildCompileCommand(inputFile: string, outputFile: string, customArgs: string | null = null) {
         const args = [
             `"${inputFile}"`,
             customArgs || this.settings.compilerArgs,
@@ -610,7 +636,7 @@ class CompilerManager {
         return `"${this.settings.compilerPath}" ${args}`;
     }
 
-    getExecutablePath(sourceFile) {
+    getExecutablePath(sourceFile: string): string {
         const isWin = (typeof window !== 'undefined' && window.process && window.process.platform === 'win32');
         
         let normalizedPath = sourceFile;
@@ -632,13 +658,13 @@ class CompilerManager {
         return isWin ? base + '.exe' : base;
     }
 
-    getWorkingDirectory(filePath) {
+    getWorkingDirectory(filePath: string): string {
         const lastSlash = filePath.lastIndexOf('/') > filePath.lastIndexOf('\\') ?
             filePath.lastIndexOf('/') : filePath.lastIndexOf('\\');
         return filePath.substring(0, lastSlash);
     }
 
-    async checkFileExists(filePath) {
+    async checkFileExists(filePath: string): Promise<boolean> {
         try {
             if (window.electronAPI && window.electronAPI.checkFileExists) {
                 return await window.electronAPI.checkFileExists(filePath);
@@ -652,27 +678,27 @@ class CompilerManager {
         }
     }
 
-    runExecutable(executablePath) {
+    runExecutable(executablePath: string) {
         if (typeof require !== 'undefined') {
             try {
-                const { ipcRenderer } = require('electron');
+                const { ipcRenderer } = require('electron') as { ipcRenderer: { invoke(channel: string, ...args: unknown[]): Promise<unknown> } };
                 ipcRenderer.invoke('run-executable', {
                     executablePath,
                     workingDirectory: this.getWorkingDirectory(executablePath)
                 }).then(result => {
-                    this.handleRunResult(result);
+                    this.handleRunResult(result as { mode?: unknown; executablePath?: unknown; [key: string]: unknown } | null | undefined);
                 }).catch(error => {
-                    this.handleRunError(error.message || error);
+                    this.handleRunError((error as { message?: string }).message || error);
                 });
             } catch (error) {
-                this.handleRunError('IPC 调用失败: ' + error.message);
+                this.handleRunError('IPC 调用失败: ' + (error as { message: string }).message);
             }
         } else {
             this.handleRunError('Electron API 不可用');
         }
     }
 
-    async pollCloudCompilationResult(taskId, attempt = 0, runId = this.cloudCompileRunId) {
+    async pollCloudCompilationResult(taskId: string, attempt = 0, runId = this.cloudCompileRunId) {
         if (runId !== this.cloudCompileRunId) return;
         if (!taskId || !this.isCloudCompiling) return;
         if (attempt >= 300) {
@@ -692,7 +718,7 @@ class CompilerManager {
                 }
             });
 
-            let data = null;
+            let data: { code?: number; task_id?: string; msg?: string; queueFrontCnt?: number } | null = null;
             try {
                 data = await response.json();
             } catch (error) {
@@ -721,7 +747,7 @@ class CompilerManager {
             }
         } catch (error) {
             if (attempt + 1 >= 300) {
-                const message = `云编译状态查询失败：${error?.message || error}`;
+                const message = `云编译状态查询失败：${(error as { message?: string } | null | undefined)?.message || error}`;
                 this.setStatus('云编译失败');
                 this.setCloudProgressMessage('云编译状态查询失败，请稍后再试。', 'error');
                 this.appendOutput(message, 'error');
@@ -730,12 +756,12 @@ class CompilerManager {
                 return;
             }
 
-            this.appendOutput(`查询云编译状态失败 (${attempt + 1})：${error?.message || error}`, 'warning');
+            this.appendOutput(`查询云编译状态失败 (${attempt + 1})：${(error as { message?: string } | null | undefined)?.message || error}`, 'warning');
             this.scheduleCloudCompilationPoll(taskId, attempt + 1, runId);
         }
     }
 
-    scheduleCloudCompilationPoll(taskId, nextAttempt, runId = this.cloudCompileRunId) {
+    scheduleCloudCompilationPoll(taskId: string, nextAttempt: number, runId = this.cloudCompileRunId) {
         if (runId !== this.cloudCompileRunId) return;
         this.cancelCloudCompilationPolling();
         this.cloudCompilePollTimer = setTimeout(() => {
@@ -743,7 +769,7 @@ class CompilerManager {
         }, 2000);
     }
 
-    updateCloudQueueStatus(queueFrontCnt) {
+    updateCloudQueueStatus(queueFrontCnt: unknown) {
         if (!this.isCloudCompiling) return;
         if (typeof queueFrontCnt === 'number' && queueFrontCnt >= 0) {
             this.setStatus(`云编译排队中 (前方 ${queueFrontCnt} 人)`);
@@ -758,7 +784,7 @@ class CompilerManager {
         }
     }
 
-    setCloudProgressMessage(text, type = 'info') {
+    setCloudProgressMessage(text: string, type = 'info') {
         if (!text) return;
         if (!this.compileOutput) this.createCompileOutputWindow();
         if (!this.compileOutput) return;
@@ -770,7 +796,7 @@ class CompilerManager {
         }
     }
 
-    handleCloudCompilationSuccess(data) {
+    handleCloudCompilationSuccess(data: { msg?: unknown; [key: string]: unknown }) {
         const duration = this.cloudCompileStartTime ? ((Date.now() - this.cloudCompileStartTime) / 1000).toFixed(2) : null;
         const status = duration ? `云编译成功 (${duration}s)` : '云编译成功';
         this.setStatus(status);
@@ -783,7 +809,7 @@ class CompilerManager {
         this.resetCloudCompileState();
     }
 
-    handleCloudCompilationFailure(data) {
+    handleCloudCompilationFailure(data: { msg?: unknown; [key: string]: unknown }) {
         const duration = this.cloudCompileStartTime ? ((Date.now() - this.cloudCompileStartTime) / 1000).toFixed(2) : null;
         const status = duration ? `云编译失败 (${duration}s)` : '云编译失败';
         this.setStatus(status);
@@ -796,7 +822,7 @@ class CompilerManager {
         this.resetCloudCompileState();
     }
 
-    appendMultilineOutput(message, type = 'info') {
+    appendMultilineOutput(message: unknown, type = 'info') {
         if (!message) return;
         const lines = String(message).split(/\r?\n/);
         lines.forEach(line => {
@@ -823,7 +849,7 @@ class CompilerManager {
         this.cloudCompileStartTime = null;
     }
 
-    formatByteSize(bytes) {
+    formatByteSize(bytes: number): string {
         if (bytes < 1024) return `${bytes} 字节`;
         const kb = bytes / 1024;
         if (kb < 1024) {
@@ -833,7 +859,7 @@ class CompilerManager {
         return mb >= 100 ? `${Math.round(mb)} MB` : `${mb.toFixed(2)} MB`;
     }
 
-    extractFileName(filePath) {
+    extractFileName(filePath: string): string {
         if (!filePath) return '';
         const segments = filePath.split(/[\\/]/);
         return segments.pop() || '';
@@ -847,7 +873,7 @@ class CompilerManager {
         }
     }
 
-    switchOutputPane(pane) {
+    switchOutputPane(pane: string) {
         if (!this.compileOutput) this.createCompileOutputWindow();
         if (!this.compileOutput) return;
         let target = pane === 'analysis' ? 'analysis' : 'raw';
@@ -858,7 +884,7 @@ class CompilerManager {
 
         const panes = this.compileOutput.querySelectorAll('.compile-pane');
         panes.forEach((p) => {
-            const isActive = p.dataset.pane === target;
+            const isActive = p.dataset?.pane === target;
             p.classList.toggle('active', isActive);
             if (isActive) {
                 p.removeAttribute('aria-hidden');
@@ -868,7 +894,7 @@ class CompilerManager {
         });
 
         this.tabButtons.forEach((btn) => {
-            const isActive = btn.dataset.pane === target;
+            const isActive = btn.dataset?.pane === target;
             btn.classList.toggle('active', isActive);
             btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
         });
@@ -881,11 +907,11 @@ class CompilerManager {
     updateAnalysisVisibility() {
         const analysisEnabled = this.isSmartAnalysisEnabled();
         const shouldShowAnalysis = analysisEnabled && this.analysisAvailable;
-        const toolbar = this.compileOutput?.querySelector('.compile-output-toolbar');
+        const toolbar = (this.compileOutput?.querySelector?.('.compile-output-toolbar')) as HTMLElement;
         if (toolbar) {
             toolbar.style.display = analysisEnabled ? '' : 'none';
         }
-        const analysisBtn = this.tabButtons.find((btn) => btn.dataset.pane === 'analysis');
+        const analysisBtn = this.tabButtons.find((btn) => btn.dataset?.pane === 'analysis');
         if (analysisBtn) {
             analysisBtn.style.display = shouldShowAnalysis ? '' : 'none';
         }
@@ -903,7 +929,7 @@ class CompilerManager {
         return String(language).toLowerCase().startsWith('zh');
     }
 
-    setAnalysisEmptyState(isEmpty) {
+    setAnalysisEmptyState(isEmpty: boolean) {
         if (this.analysisEmptyState) {
             this.analysisEmptyState.style.display = isEmpty ? '' : 'none';
         }
@@ -954,8 +980,8 @@ class CompilerManager {
             location.className = 'analysis-location';
             location.textContent = item.location || '位置未知';
 
-            header.appendChild(badge);
-            header.appendChild(location);
+            header.appendChild(badge as Node);
+            header.appendChild(location as Node);
 
             const message = document.createElement('div');
             message.className = 'analysis-message';
@@ -965,18 +991,18 @@ class CompilerManager {
             hint.className = 'analysis-hint';
             hint.textContent = item.hint || '暂无更详细的提示，可查看原始输出。';
 
-            card.appendChild(header);
-            card.appendChild(message);
-            card.appendChild(hint);
+            card.appendChild(header as Node);
+            card.appendChild(message as Node);
+            card.appendChild(hint as Node);
 
             if (item.suggestion) {
                 const suggestion = document.createElement('div');
                 suggestion.className = 'analysis-suggestion';
                 suggestion.textContent = item.suggestion;
-                card.appendChild(suggestion);
+                card.appendChild(suggestion as Node);
             }
 
-            this.analysisList.appendChild(card);
+            (this.analysisList as HTMLElement).appendChild(card as Node);
         });
 
         return true;
@@ -986,7 +1012,7 @@ class CompilerManager {
         try {
             if (typeof monaco === 'undefined' || !monaco.editor) return false;
             const editor = window.editorManager?.getCurrentEditor?.();
-            const model = editor?.getModel ? editor.getModel() : null;
+            const model = editor?.getModel ? (editor.getModel() as { uri?: { fsPath?: string; path?: string } }) : null;
             if (!model) return false;
 
             const markers = monaco.editor.getModelMarkers
@@ -1022,31 +1048,32 @@ class CompilerManager {
         }
     }
 
-    buildAnalysisItems(payload = {}) {
-        const items = [];
-        const seen = new Set();
+    buildAnalysisItems(payload = {} as { diagnostics?: unknown[]; errors?: unknown[]; warnings?: unknown[]; stderr?: string; stdout?: string }) {
+        const items: Array<{ severity: string; location: string; message: string; hint: string; suggestion?: string }> = [];
+        const seen = new Set<string>();
 
         const diagnostics = Array.isArray(payload.diagnostics) ? payload.diagnostics : [];
         diagnostics.forEach((diag) => {
-            const rawMsg = diag.raw || diag.message || '';
+            const d = diag as { raw?: string; message?: string; file?: string; line?: number | string; column?: number | string; severity?: string };
+            const rawMsg = d.raw || d.message || '';
             const hint = this.buildHintFromMessage(rawMsg);
             const translated = this.translateMessage(rawMsg);
-            const locationParts = [];
-            if (diag.file) {
-                locationParts.push(this.extractFileName(diag.file));
+            const locationParts: string[] = [];
+            if (d.file) {
+                locationParts.push(this.extractFileName(d.file));
             }
-            if (diag.line) {
-                locationParts.push(`行 ${diag.line}`);
+            if (d.line) {
+                locationParts.push(`行 ${d.line}`);
             }
-            if (diag.column) {
-                locationParts.push(`列 ${diag.column}`);
+            if (d.column) {
+                locationParts.push(`列 ${d.column}`);
             }
             const location = locationParts.join(' · ') || '位置未知';
-            const key = `${location}|${diag.message || diag.raw}|${diag.severity}`;
+            const key = `${location}|${d.message || d.raw}|${d.severity}`;
             if (seen.has(key)) return;
             seen.add(key);
             items.push({
-                severity: diag.severity === 'warning' ? 'warning' : (diag.severity === 'error' ? 'error' : 'info'),
+                severity: d.severity === 'warning' ? 'warning' : (d.severity === 'error' ? 'error' : 'info'),
                 location,
                 message: rawMsg || '未知信息',
                 hint: translated || hint.title,
@@ -1205,7 +1232,7 @@ class CompilerManager {
         return text;
     }
 
-    parseLineToDiagnostic(line) {
+    parseLineToDiagnostic(line: unknown) {
         const raw = typeof line === 'string' ? line : this._stringifyError(line);
         if (!raw) {
             return { severity: 'info', location: '', message: '' };
@@ -1215,7 +1242,7 @@ class CompilerManager {
         if (m) {
             const [, file, lineNum, colNum, sevRaw, msg] = m;
             const severity = /warning/i.test(sevRaw) ? 'warning' : (/error/i.test(sevRaw) || /fatal/i.test(sevRaw) ? 'error' : 'info');
-            const locationParts = [];
+            const locationParts = [] as unknown[];
             if (file) locationParts.push(this.extractFileName(file));
             if (lineNum) locationParts.push(`行 ${parseInt(lineNum, 10)}`);
             if (colNum) locationParts.push(`列 ${parseInt(colNum, 10)}`);
@@ -1237,7 +1264,7 @@ class CompilerManager {
         };
     }
 
-    handleCompileResult(result) {
+    handleCompileResult(result: { success?: unknown; warnings?: string[]; errors?: unknown[]; executablePath?: string; diagnostics?: unknown; [key: string]: unknown }) {
         this.isCompiling = false;
         
             if (result.success) {
@@ -1276,7 +1303,7 @@ class CompilerManager {
             }
 
                 if (result.diagnostics && window.editorManager && window.editorManager.applyDiagnostics) {
-                    window.editorManager.applyDiagnostics(result.diagnostics);
+                    window.editorManager.applyDiagnostics(result.diagnostics as unknown[]);
                 }
 
             window.dispatchEvent(new CustomEvent('compile-error', {
@@ -1300,7 +1327,7 @@ class CompilerManager {
         }
     }
 
-    handleCompileError(error) {
+    handleCompileError(error: unknown) {
         this.isCompiling = false;
         // “编译并运行”在失败后不能把标记留给下一次普通编译。
         this.shouldRunAfterCompile = false;
@@ -1318,7 +1345,7 @@ class CompilerManager {
         }));
     }
 
-    showExternalCompileResult(result = {}, options = {}) {
+    showExternalCompileResult(result = {} as { success?: boolean; stdout?: string; stderr?: string; errors?: unknown[]; warnings?: unknown[]; diagnostics?: unknown[] }, options = {} as { title?: string }) {
         const title = options.title || '样例编译';
         this.showOutput();
         this.clearOutput();
@@ -1365,13 +1392,13 @@ class CompilerManager {
         }
     }
 
-    handleRunResult(result) {
+    handleRunResult(result: { mode?: unknown; executablePath?: unknown; [key: string]: unknown } | null | undefined) {
         this.isRunning = false;
         if (result && result.mode === 'integrated-terminal') {
             this.runInIntegratedTerminal(result);
             return;
         }
-        if (result.success) {
+        if ((result as { success?: unknown }).success) {
             const message = this.t('compileOutput.programStartedNewWindow', null, 'Program started in a new window');
             this.appendOutput(message + '\n', 'success');
             this.showMessage(message, 'success');
@@ -1379,7 +1406,7 @@ class CompilerManager {
         logInfo('程序运行完成:', result);
     }
 
-    async runInIntegratedTerminal(result) {
+    async runInIntegratedTerminal(result: { executablePath?: unknown; [key: string]: unknown }) {
         try {
             const executablePath = String(result?.executablePath || '').trim();
             if (!executablePath) {
@@ -1401,11 +1428,11 @@ class CompilerManager {
             this.showMessage(message, 'success');
             logInfo('程序运行完成(内置终端):', result);
         } catch (error) {
-            this.handleRunError(error?.message || error);
+            this.handleRunError((error as { message?: string } | null | undefined)?.message || error);
         }
     }
 
-    handleRunError(error) {
+    handleRunError(error: unknown) {
         this.isRunning = false;
         this.appendOutput(`运行错误: ${error}\n`, 'error');
         this.showMessage(this.t('message.runError', { error }, `Run error: ${error}`), 'error');
@@ -1435,7 +1462,7 @@ class CompilerManager {
     clearOutput() {
         if (!this.compileOutput) this.createCompileOutputWindow();
         if (!this.compileOutput) return;
-        const outputText = this.compileOutput.querySelector('.compile-output-text');
+        const outputText = this.compileOutput.querySelector?.('.compile-output-text');
         if (outputText) {
             outputText.innerHTML = '';
         }
@@ -1450,15 +1477,15 @@ class CompilerManager {
         this.cloudQueueLastCount = null;
     }
 
-    appendOutput(text, type = 'info') {
+    appendOutput(text: unknown, type = 'info') {
         if (!this.compileOutput) this.createCompileOutputWindow();
         if (!this.compileOutput) return null;
-        const outputText = this.compileOutput.querySelector('.compile-output-text');
-        let line = null;
+        const outputText = this.compileOutput.querySelector?.('.compile-output-text');
+        let line: HTMLElement | null = null;
         if (outputText) {
             line = document.createElement('div');
             line.className = `output-line output-${type}`;
-            line.textContent = text;
+            line.textContent = text as string;
             try {
                 const m = String(text).match(/^(.+?):(\d+):(?:(\d+):)?\s*(fatal error|error|warning|note):\s*(.+)$/i);
                 if (m) {
@@ -1468,13 +1495,13 @@ class CompilerManager {
                         const [, file, lineNum, colNum] = m;
                         const ln = parseInt(lineNum, 10) || 1;
                         const cn = colNum ? parseInt(colNum, 10) : 1;
-                        const revealIn = (editor) => {
+                        const revealIn = (editor: EditorLike | null | undefined) => {
                             if (!editor || !editor.revealLineInCenter) return;
-                            try { editor.revealLineInCenter(ln); } catch { }
-                            try { editor.setPosition({ lineNumber: ln, column: cn }); } catch { }
+                            try { (editor.revealLineInCenter as (line: number) => void)(ln); } catch { }
+                            try { (editor.setPosition as (p: { lineNumber: number; column: number }) => void)({ lineNumber: ln, column: cn }); } catch { }
                         };
                         const currentEditor = window.editorManager?.getCurrentEditor?.();
-                        const norm = (p) => String(p || '').replace(/\\/g, '/');
+                        const norm = (p: unknown): string => String(p || '').replace(/\\/g, '/');
                         const currentPath = norm(currentEditor?.filePath || currentEditor?.getFilePath?.() || '');
                         const targetPath = norm(file);
                         const sameFile = !!currentPath && (
@@ -1491,7 +1518,7 @@ class CompilerManager {
                             const content = await window.electronAPI?.readFileContent?.(file);
                             if (typeof content === 'string') {
                                 const name = targetPath.split('/').pop() || file;
-                                await window.tabManager?.openFile?.(name, content, false, file);
+                                await window.tabManager?.openFile?.(name, content, false, { filePath: file });
                                 revealIn(window.editorManager?.getCurrentEditor?.());
                                 return;
                             }
@@ -1502,29 +1529,29 @@ class CompilerManager {
                     });
                 }
             } catch {}
-            outputText.appendChild(line);
+            outputText.appendChild(line as Node);
             outputText.scrollTop = outputText.scrollHeight;
         }
 
         return line;
     }
 
-    setStatus(status) {
+    setStatus(status: string) {
         if (!this.compileOutput) this.createCompileOutputWindow();
         if (!this.compileOutput) return;
 
-        const statusElement = this.compileOutput.querySelector('.compile-status');
+        const statusElement = this.compileOutput.querySelector?.('.compile-status');
         if (statusElement) {
             statusElement.textContent = status;
         }
     }
 
-    showMessage(message, type = 'info') {
+    showMessage(message: unknown, type = 'info') {
         const messageDiv = document.createElement('div');
         messageDiv.className = `message-popup message-${type}`;
-        messageDiv.textContent = message;
+        messageDiv.textContent = message as string;
         
-        document.body.appendChild(messageDiv);
+        document.body.appendChild(messageDiv as Node);
         
         setTimeout(() => {
             messageDiv.classList.add('show');
@@ -1534,28 +1561,28 @@ class CompilerManager {
             messageDiv.classList.remove('show');
             setTimeout(() => {
                 if (messageDiv.parentElement) {
-                    messageDiv.parentElement.removeChild(messageDiv);
+                    messageDiv.parentElement.removeChild(messageDiv as Node);
                 }
             }, 300);
         }, 3000);
     }
 
-    _stringifyError(err) {
+    _stringifyError(err: unknown): string {
         try {
             if (!err) return '未知错误';
             if (typeof err === 'string') return err;
             if (err instanceof Error) return err.message || err.toString();
-            if (err.detail) return this._stringifyError(err.detail);
-            if (err.result) {
-                const r = err.result;
-                if (Array.isArray(r.errors) && r.errors.length) return r.errors.join('\n');
+            if ((err as { detail?: unknown }).detail) return this._stringifyError((err as { detail?: unknown }).detail);
+            if ((err as { result?: unknown }).result) {
+                const r = (err as { result: Record<string, unknown> }).result;
+                if (Array.isArray(r.errors) && r.errors.length) return (r.errors as string[]).join('\n');
                 if (typeof r.stderr === 'string' && r.stderr.trim()) return r.stderr;
                 if (typeof r.stdout === 'string' && r.stdout.trim()) return r.stdout;
                 if (typeof r.message === 'string') return r.message;
             }
-            if (typeof err.error === 'string') return err.error;
-            if (err.error) return this._stringifyError(err.error);
-            if (typeof err.message === 'string') return err.message;
+            if (typeof (err as { error?: unknown }).error === 'string') return (err as { error: string }).error;
+            if ((err as { error?: unknown }).error) return this._stringifyError((err as { error?: unknown }).error);
+            if (typeof (err as { message?: unknown }).message === 'string') return (err as { message: string }).message;
             return JSON.stringify(err);
         } catch (_) {
             try { return String(err); } catch { return '未知错误'; }
@@ -1576,15 +1603,15 @@ class CompilerManager {
                 return;
             }
 
-            const content = currentEditor.getValue();
+            const content = (currentEditor as { getValue(): string | null | undefined }).getValue();
             if (content === null || content === undefined) {
                 logInfo('[自动保存] 无法获取文件内容');
                 return;
             }
 
             if (window.tabManager) {
-                const fileName = filePath.split(/[\\/]/).pop();
-                const tab = window.tabManager.getTabByFileName && window.tabManager.getTabByFileName(fileName);
+                const fileName = filePath.split(/[\\/]/).pop() || '';
+                const tab = window.tabManager.getTabByFileName && (window.tabManager.getTabByFileName(fileName) as { modified?: boolean });
                 if (tab && !tab.modified) {
                     logInfo('[自动保存] 文件未修改，跳过保存');
                     return;
@@ -1598,7 +1625,7 @@ class CompilerManager {
                 logInfo('[自动保存] 文件保存成功');
                 
                 if (window.tabManager) {
-                    const fileName = filePath.split(/[\\/]/).pop();
+                    const fileName = filePath.split(/[\\/]/).pop() || '';
                     if (window.tabManager.markTabAsSaved) {
                         window.tabManager.markTabAsSaved(fileName);
                     }
@@ -1617,7 +1644,7 @@ class CompilerManager {
     openCompilerSettings() {
         if (typeof require !== 'undefined') {
             try {
-                const { ipcRenderer } = require('electron');
+                const { ipcRenderer } = require('electron') as { ipcRenderer: { invoke(channel: string, ...args: unknown[]): Promise<unknown> } };
                 ipcRenderer.invoke('open-compiler-settings').catch(error => {
                     logError('打开编译器设置失败:', error);
                 });
