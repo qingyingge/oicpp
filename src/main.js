@@ -6976,6 +6976,46 @@ function setupIPC() {
             return null;
         }
     }
+
+    let activeCompareEngine = null;
+    ipcMain.handle('compare-start', async (event, config) => {
+        if (activeCompareEngine) {
+            try { await activeCompareEngine.stop(); } catch (_) { }
+            activeCompareEngine = null;
+        }
+        const { CompareEngine } = require('./main-process/compare-engine');
+        const engine = new CompareEngine();
+        activeCompareEngine = engine;
+        const sendToRenderer = (channel, data) => {
+            try {
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send(channel, data);
+                }
+            } catch (_) { }
+        };
+        engine.on('progress', (data) => sendToRenderer('compare-progress', data));
+        engine.on('error', (data) => sendToRenderer('compare-error', data));
+        engine.on('warning', (data) => sendToRenderer('compare-warning', data));
+        engine.on('stopped', (data) => {
+            if (activeCompareEngine === engine) activeCompareEngine = null;
+            sendToRenderer('compare-complete', { ...data, stopped: true });
+        });
+        engine.on('complete', (data) => {
+            if (activeCompareEngine === engine) activeCompareEngine = null;
+            sendToRenderer('compare-complete', data);
+        });
+        engine.start(config).catch((err) => {
+            if (activeCompareEngine === engine) activeCompareEngine = null;
+            sendToRenderer('compare-error', { testNumber: 0, type: 'engine', message: err?.message || String(err) });
+        });
+        return { started: true };
+    });
+    ipcMain.handle('compare-stop', async () => {
+        if (activeCompareEngine) {
+            try { await activeCompareEngine.stop(); } catch (_) { }
+        }
+        return { stopped: true };
+    });
 }
 
 function normalizeDroppedPath(filePath) {

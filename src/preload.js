@@ -433,12 +433,12 @@ const IPC_SEND_CHANNELS = new Set([
     'window-maximize', 'window-minimize', 'window-unmaximize'
 ]);
 const IPC_INVOKE_CHANNELS = new Set([
-    'check-file-exists', 'check-gdb-availability', 'compile-file', 'get-all-settings', 'get-settings',
+    'check-file-exists', 'check-gdb-availability', 'compare-start', 'compare-stop', 'compile-file', 'get-all-settings', 'get-settings',
     'open-backup-settings', 'open-compiler-settings', 'read-file-buffer', 'run-executable', 'update-settings',
     'update-top-level-settings'
 ]);
 const IPC_EVENT_CHANNELS = new Set([
-    'app-close-requested', 'compile-error', 'compile-result', 'debug-breakpoint-hit',
+    'app-close-requested', 'compare-complete', 'compare-error', 'compare-progress', 'compare-warning', 'compile-error', 'compile-result', 'debug-breakpoint-hit',
     'debug-breakpoint-removed', 'debug-breakpoint-set', 'debug-callstack-updated', 'debug-error',
     'debug-output', 'debug-program-exited', 'debug-ready-waiting', 'debug-running', 'debug-started',
     'debug-stopped', 'debug-terminal-output', 'debug-variable-expanded', 'debug-variables-updated',
@@ -582,6 +582,33 @@ contextBridge.exposeInMainWorld('electronAPI', {
     runExecutable: (options) => ipcRenderer.invoke('run-executable', options),
     runProgram: (executablePath, input, timeLimit, memoryLimit) => ipcRenderer.invoke('run-program', executablePath, input, timeLimit, memoryLimit),
     runInteractive: (options) => ipcRenderer.invoke('run-interactive', options),
+
+    startCompare: (config) => safeIpcRenderer.invoke('compare-start', config),
+    stopCompare: () => safeIpcRenderer.invoke('compare-stop'),
+    onCompareProgress: (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event, data) => callback(data);
+        ipcRenderer.on('compare-progress', listener);
+        return () => ipcRenderer.removeListener('compare-progress', listener);
+    },
+    onCompareError: (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event, data) => callback(data);
+        ipcRenderer.on('compare-error', listener);
+        return () => ipcRenderer.removeListener('compare-error', listener);
+    },
+    onCompareComplete: (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event, data) => callback(data);
+        ipcRenderer.on('compare-complete', listener);
+        return () => ipcRenderer.removeListener('compare-complete', listener);
+    },
+    onCompareWarning: (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event, data) => callback(data);
+        ipcRenderer.on('compare-warning', listener);
+        return () => ipcRenderer.removeListener('compare-warning', listener);
+    },
 
     readDirectory: (dirPath) => ipcRenderer.invoke('read-directory', dirPath),
     renameFile: (oldPath, newPath) => ipcRenderer.invoke('rename-file', oldPath, newPath),
