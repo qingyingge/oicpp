@@ -105,7 +105,17 @@ class I18nManager {
             return key || '';
         }
 
-        let value = this._getNested(this._messages, key);
+        let value;
+        if (params && typeof params === 'object' && typeof params.count === 'number') {
+            const pluralKey = `${key}_${params.count === 1 ? 'one' : 'other'}`;
+            value = this._getNested(this._messages, pluralKey);
+            if (value === undefined || value === null) {
+                value = this._getNested(this._fallbackMessages, pluralKey);
+            }
+        }
+        if (value === undefined || value === null) {
+            value = this._getNested(this._messages, key);
+        }
         if (value === undefined || value === null) {
             value = this._getNested(this._fallbackMessages, key);
         }
