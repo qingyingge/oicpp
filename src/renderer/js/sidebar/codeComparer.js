@@ -694,7 +694,9 @@ class CodeComparer {
                 spjExe: compiledPrograms.spjExe,
                 totalTests: task.state.totalTests,
                 timeLimit: effectiveTimeLimit,
-                generatorTimeout: 0,
+                // 与旧引擎 runComparison 对齐：旧路径把面板 timeLimit 同时给生成器（runProgram(gen, '', timeLimit)），
+                // 硬编码 0 会让生成器死循环只能靠 60s 兜底预算捕获
+                generatorTimeout: effectiveTimeLimit,
                 threadCount: workerCount,
                 useTestlib: task.config.useTestlib,
                 freopen: {
@@ -817,42 +819,75 @@ class CodeComparer {
             let generatorExe = null;
             let generatorRunTarget = null;
             generatedFiles.push(stdExe, testExe);
-            this.updateTaskStatus(task, window.i18n.t('compare.compileStd'));
-            const stdResult = await window.electronAPI.compileFile({
-                inputFile: task.config.standardCodePath,
-                outputFile: stdExe,
-                compilerPath: compilerPath,
-                compilerArgs: compilerArgs,
-                workingDirectory: await window.electronAPI.pathDirname(task.config.standardCodePath)
+            const generatorIsPython = this.isPythonGenerator(task.config.generatorPath);
+            if (!generatorIsPython) {
+                generatorExe = await window.electronAPI.pathJoin(tempDir, `generator_${timestamp}${exeSuffix}`);
+                generatedFiles.push(generatorExe);
+            }
+            let spjExe = null;
+            if (task.config.useTestlib && task.config.spjPath) {
+                spjExe = await window.electronAPI.pathJoin(tempDir, `spj_${timestamp}${exeSuffix}`);
+                generatedFiles.push(spjExe);
+            }
+            // 四个工作目录、两次 testlib include 探测都是独立 IPC 往返，一次并发取回
+            const [stdWorkingDirectory, testWorkingDirectory, generatorWorkingDirectory, spjWorkingDirectory, spjIncludePath] = await Promise.all([
+                window.electronAPI.pathDirname(task.config.standardCodePath),
+                window.electronAPI.pathDirname(task.config.testCodePath),
+                window.electronAPI.pathDirname(task.config.generatorPath),
+                spjExe ? window.electronAPI.pathDirname(task.config.spjPath) : Promise.resolve(''),
+                (async () => {
+                    if (!spjExe) return '';
+                    if (settings.testlibPath) {
+                        const testlibPathInfo = await window.electronAPI.getPathInfo(settings.testlibPath);
+                        return testlibPathInfo.dirname;
+                    }
+                    const pathInfo = await window.electronAPI.getPathInfo(compilerPath);
+                    return await window.electronAPI.pathJoin(pathInfo.dirname, '..', 'include');
+                })()
+            ]);
+            // std/test/generator 互不依赖，串行编译要把三份 g++ 启动成本排队（实测 3 份串行 ~3.9s，并发 ~1.6s）
+            this.updateTaskStatus(task, window.i18n.t('compare.compiling'));
+            const compileJob = (inputFile, outputFile, workingDirectory, jobArgs) => window.electronAPI.compileFile({
+                inputFile,
+                outputFile,
+                compilerPath,
+                compilerArgs: jobArgs || compilerArgs,
+                workingDirectory
             });
+            const pythonInterpreterPath = generatorIsPython ? String(settings.pythonInterpreterPath || '').trim() : '';
+            const [stdResult, testResult, generatorResult, spjResult, pythonInterpreterExists] = await Promise.all([
+                compileJob(task.config.standardCodePath, stdExe, stdWorkingDirectory),
+                compileJob(task.config.testCodePath, testExe, testWorkingDirectory),
+                generatorExe
+                    ? compileJob(task.config.generatorPath, generatorExe, generatorWorkingDirectory)
+                    : Promise.resolve(null),
+                spjExe
+                    ? compileJob(task.config.spjPath, spjExe, spjWorkingDirectory, spjIncludePath ? `${compilerArgs} -I"${spjIncludePath}"` : compilerArgs)
+                    : Promise.resolve(null),
+                pythonInterpreterPath ? window.electronAPI.checkFileExists(pythonInterpreterPath) : Promise.resolve(false)
+            ]);
             if (!stdResult.success) {
                 this.showTaskCompileError(task, 'standard', stdResult.stderr || stdResult.stdout || window.i18n.t('compare.compileFail'));
                 await cleanupPartialCompiles();
                 return null;
             }
-            this.updateTaskStatus(task, window.i18n.t('compare.compileTest'));
-            const testResult = await window.electronAPI.compileFile({
-                inputFile: task.config.testCodePath,
-                outputFile: testExe,
-                compilerPath: compilerPath,
-                compilerArgs: compilerArgs,
-                workingDirectory: await window.electronAPI.pathDirname(task.config.testCodePath)
-            });
             if (!testResult.success) {
                 this.showTaskCompileError(task, 'test', testResult.stderr || testResult.stdout || window.i18n.t('compare.compileFail'));
                 await cleanupPartialCompiles();
                 return null;
             }
-            const generatorIsPython = this.isPythonGenerator(task.config.generatorPath);
+            if (spjResult && !spjResult.success) {
+                this.showTaskCompileError(task, 'spj', spjResult.stderr || spjResult.stdout || window.i18n.t('compare.compileFail'));
+                await cleanupPartialCompiles();
+                return null;
+            }
             if (generatorIsPython) {
-                const interpreterPath = String(settings.pythonInterpreterPath || '').trim();
-                if (!interpreterPath) {
+                if (!pythonInterpreterPath) {
                     await this.promptMissingPythonInterpreter(task);
                     await cleanupPartialCompiles();
                     return null;
                 }
-                const interpreterExists = await window.electronAPI.checkFileExists(interpreterPath);
-                if (!interpreterExists) {
+                if (!pythonInterpreterExists) {
                     this.showTaskCompileError(task, 'settings', window.i18n.t('compare.pythonPathInvalid'));
                     try {
                         await window.electronAPI?.openCompilerSettings?.();
@@ -863,57 +898,18 @@ class CodeComparer {
                 }
                 this.updateTaskStatus(task, window.i18n.t('compare.preparePythonGen'));
                 generatorRunTarget = {
-                    executablePath: interpreterPath,
+                    executablePath: pythonInterpreterPath,
                     args: [task.config.generatorPath],
-                    workingDirectory: await window.electronAPI.pathDirname(task.config.generatorPath)
+                    workingDirectory: generatorWorkingDirectory
                 };
             }
             else {
-                generatorExe = await window.electronAPI.pathJoin(tempDir, `generator_${timestamp}${exeSuffix}`);
-                generatedFiles.push(generatorExe);
-                this.updateTaskStatus(task, window.i18n.t('compare.compileGen'));
-                const generatorResult = await window.electronAPI.compileFile({
-                    inputFile: task.config.generatorPath,
-                    outputFile: generatorExe,
-                    compilerPath: compilerPath,
-                    compilerArgs: compilerArgs,
-                    workingDirectory: await window.electronAPI.pathDirname(task.config.generatorPath)
-                });
-                if (!generatorResult.success) {
-                    this.showTaskCompileError(task, 'generator', generatorResult.stderr || generatorResult.stdout || window.i18n.t('compare.compileFail'));
+                if (!generatorResult || !generatorResult.success) {
+                    this.showTaskCompileError(task, 'generator', generatorResult?.stderr || generatorResult?.stdout || window.i18n.t('compare.compileFail'));
                     await cleanupPartialCompiles();
                     return null;
                 }
                 generatorRunTarget = generatorExe;
-            }
-            let spjExe = null;
-            if (task.config.useTestlib && task.config.spjPath) {
-                this.updateTaskStatus(task, window.i18n.t('compare.compileSpj'));
-                spjExe = await window.electronAPI.pathJoin(tempDir, `spj_${timestamp}${exeSuffix}`);
-                generatedFiles.push(spjExe);
-                let spjCompilerArgs = compilerArgs;
-                if (settings.testlibPath) {
-                    const testlibPathInfo = await window.electronAPI.getPathInfo(settings.testlibPath);
-                    const testlibIncludePath = testlibPathInfo.dirname;
-                    spjCompilerArgs += ` -I"${testlibIncludePath}"`;
-                }
-                else {
-                    const pathInfo = await window.electronAPI.getPathInfo(compilerPath);
-                    const testlibIncludePath = await window.electronAPI.pathJoin(pathInfo.dirname, '..', 'include');
-                    spjCompilerArgs += ` -I"${testlibIncludePath}"`;
-                }
-                const spjResult = await window.electronAPI.compileFile({
-                    inputFile: task.config.spjPath,
-                    outputFile: spjExe,
-                    compilerPath: compilerPath,
-                    compilerArgs: spjCompilerArgs,
-                    workingDirectory: await window.electronAPI.pathDirname(task.config.spjPath)
-                });
-                if (!spjResult.success) {
-                    this.showTaskCompileError(task, 'spj', spjResult.stderr || spjResult.stdout || window.i18n.t('compare.compileFail'));
-                    await cleanupPartialCompiles();
-                    return null;
-                }
             }
             task.compiledExecutables = {
                 stdExe,

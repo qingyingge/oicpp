@@ -2533,6 +2533,29 @@ async function ensureConsolePauserExecutable(compilerPath) {
 
     throw new Error(`自动构建consolepauser.exe失败。${failures.join(' | ')}`);
 }
+// consolepauser.exe 只有 runExecutable 的 cmd /c start 路径需要；对拍引擎（worker 直接 spawn）
+// 和旧对拍路径（run-program 直接管道 spawn）都不用它。首次构建要 ~5s（一次 g++），
+// 不该挡在编译路径上：编译时后台踢一次，runExecutable 需要时等同一个在途 Promise。
+let consolePauserBuildPromise = null;
+function ensureConsolePauserInBackground(compilerPath) {
+    if (process.platform !== 'win32')
+        return Promise.resolve(null);
+    const existing = findConsolePauser();
+    if (existing)
+        return Promise.resolve(existing);
+    if (!consolePauserBuildPromise) {
+        consolePauserBuildPromise = Promise.resolve()
+            .then(() => ensureConsolePauserExecutable(compilerPath))
+            .catch((ensureErr) => {
+                logWarn('[ConsolePauser] 自动构建失败:', ensureErr?.message || ensureErr);
+                return null;
+            })
+            .finally(() => {
+                consolePauserBuildPromise = null;
+            });
+    }
+    return consolePauserBuildPromise;
+}
 
 function findCompilerExecutable(baseDir) {
     logInfo('[查找编译器] 开始在目录中查找:', baseDir);
@@ -5226,7 +5249,7 @@ function setupIPC() {
         try {
             if (!skipPreKill && process.platform === 'win32') {
                 const target = typeof executablePath === 'string' ? executablePath : '';
-                if (target) {
+                if (target && isWindowsTargetImageBusy(require('path').resolve(target))) {
                     await killByExePathWindows(require('path').resolve(target));
                     await killConsolePauserForTargetWindows(require('path').resolve(target));
                 }
@@ -8625,22 +8648,23 @@ async function compileFile(options) {
 
     try {
         if (process.platform === 'win32') {
-            // These checks spawn PowerShell processes.  Run the two target-specific
-            // cleanups together so recompiling after a program run does not pay for
-            // two sequential process-table scans.  Do not kill every gdb.exe here:
-            // it is unrelated to a normal build and made every compilation wait for
-            // an additional process launch.
-            if (outputFile) {
+            // The PowerShell cleanups below scan the whole process table and cost ~2s per
+            // call even when nothing matches.  Windows holds an exclusive lock on the image
+            // of every running process, so trying to open the output file for writing tells
+            // us in about a millisecond whether anything still occupies it.  Only pay for
+            // the scans when that check says the target is busy (a stale run, an orphaned
+            // consolepauser, a program that outlived its parent).  Do not kill every
+            // gdb.exe here: it is unrelated to a normal build and made every compilation
+            // wait for an additional process launch.
+            if (outputFile && isWindowsTargetImageBusy(outputFile)) {
                 await Promise.all([
                     killByExePathWindows(outputFile),
                     killConsolePauserForTargetWindows(outputFile)
                 ]);
             }
-            try {
-                await ensureConsolePauserExecutable(compilerPath);
-            } catch (ensureErr) {
-                logWarn('[ConsolePauser] 自动构建失败，将继续编译当前代码:', ensureErr?.message || ensureErr);
-            }
+            // 不在编译路径上等 consolepauser：只有 runExecutable 用到它。
+            // 首次构建约 5s（一次 g++），从前它挡在每一次对拍编译前面。
+            ensureConsolePauserInBackground(compilerPath);
         }
     } catch (_) { }
 
@@ -9092,10 +9116,20 @@ async function runExecutable(options) {
     try {
         if (process.platform === 'win32') {
             const abs = require('path').resolve(executablePath);
-            await killByExePathWindows(abs);
-            await killConsolePauserForTargetWindows(abs);
+            if (isWindowsTargetImageBusy(abs)) {
+                await killByExePathWindows(abs);
+                await killConsolePauserForTargetWindows(abs);
+            }
         }
     } catch (_) { }
+
+    // 编译路径已把 consolepauser 的构建挪到后台，运行路径必须在此等到它可用
+    // （已有现成文件时这是毫秒级的 existsSync，不会多花时间）。
+    let consolePauserPathForRun = null;
+    if (process.platform === 'win32' && normalizedRunMode !== 'integrated-terminal') {
+        consolePauserPathForRun = findConsolePauser()
+            || await ensureConsolePauserInBackground(settings && settings.compilerPath);
+    }
 
     return new Promise((resolve, reject) => {
         logInfo('运行可执行文件:', executablePath);
@@ -9146,7 +9180,7 @@ async function runExecutable(options) {
 
         let command, args, spawnOptions;
         if (process.platform === 'win32') {
-            const consolePauserPath = findConsolePauser();
+            const consolePauserPath = consolePauserPathForRun;
 
             if (!consolePauserPath) {
                 logInfo('错误: 未找到consolepauser.exe');
@@ -10988,6 +11022,26 @@ async function killImageWindows(imageName) {
             p.on('error', () => { clearTimeout(to); resolve(); });
         });
     } catch (_) { }
+}
+
+/**
+ * Windows 把正在运行的进程映像独占锁住，所以「能不能以写模式打开这个 exe」
+ * 就等价于「有没有进程还占着它」，代价约 1ms。相比之下 killByExePathWindows /
+ * killConsolePauserForTargetWindows 每次都要为整张进程表启动一次 PowerShell
+ * （实测 ~2s，即使没有任何匹配）。先做这个廉价检查，只在目标确实被占用时
+ * 才付进程表扫描的钱。
+ */
+function isWindowsTargetImageBusy(exePath) {
+    if (process.platform !== 'win32' || !exePath)
+        return false;
+    try {
+        const handle = fs.openSync(exePath, 'r+');
+        fs.closeSync(handle);
+        return false;
+    }
+    catch (error) {
+        return !!error && (error.code === 'EBUSY' || error.code === 'EPERM');
+    }
 }
 
 async function killByExePathWindows(exePath) {
