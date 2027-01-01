@@ -105,11 +105,11 @@ async function main() {
     };
 
     const cases = [
-        { name: 'fixtures dir + full env', outDir: FIXTURES, env: process.env },
+        { name: 'fixtures-equivalent dir + full env', outDir: WORK, env: process.env },
         { name: 'session compare dir + full env', outDir: sessionDir, env: process.env },
         { name: 'session compare dir + app env', outDir: sessionDir, env: appLikeEnv },
         { name: 'session compare dir + short PATH', outDir: sessionDir, env: shortPathEnv },
-        { name: 'fixtures dir + app env', outDir: FIXTURES, env: appLikeEnv }
+        { name: 'fixtures-equivalent dir + app env', outDir: WORK, env: appLikeEnv }
     ];
 
     const load = new HostLoadSampler();

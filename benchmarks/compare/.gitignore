@@ -1,2 +1,5 @@
 .work/
 results/
+
+fixtures/*.exe
+fixtures/*.oicpp-cache
