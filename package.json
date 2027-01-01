@@ -10,12 +10,14 @@
   "license": "GPL-3.0-only",
   "main": "src/main.js",
   "scripts": {
+    "install": "node scripts/build-fastspawn.js",
     "start": "electron .",
     "dev": "electron . --dev",
     "prebuild:icons": "node scripts/generate-icons.js",
     "prebuild:buildinfo": "node scripts/generate-build-info.js",
+    "prebuild:native": "node scripts/build-fastspawn.js",
     "prebuild:clangd": "node scripts/download-clangd.js",
-    "build": "npm run prebuild:buildinfo && npm run prebuild:icons && npm run prebuild:clangd && electron-builder"
+    "build": "npm run prebuild:buildinfo && npm run prebuild:icons && npm run prebuild:native && npm run prebuild:clangd && electron-builder"
   },
   "devDependencies": {
     "electron": "^37.2.0",
@@ -60,10 +62,12 @@
       "src/**/*",
       "src/lang/**/*",
       "node_modules/**/*",
-      "oicpp.ico"
+      "oicpp.ico",
+      "fastspawn.node"
     ],
     "asarUnpack": [
-      "node_modules/node-pty/**/*"
+      "node_modules/node-pty/**/*",
+      "fastspawn.node"
     ],
     "artifactName": "${productName}-${version}-Setup.${ext}",
     "win": {
